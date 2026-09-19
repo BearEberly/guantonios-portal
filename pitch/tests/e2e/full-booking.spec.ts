@@ -1018,7 +1018,8 @@ test('guest can join Notify from an unavailable time and operator can mark it fr
   const notifyName = `Notify Guest ${Date.now()}`;
   await page.getByLabel('Name').fill(notifyName);
   await page.getByLabel('Mobile').fill('(209) 555-0198');
-  await page.locator('#notifySmsConsent').check();
+  await expect(page.locator('#notifySmsConsent')).toHaveCount(0);
+  await expect(page.getByText('It does not enroll you in SMS or send Notify follow-up texts.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: /add notify request/i }).click();
   await expect(page.getByRole('heading', { name: /notify request added/i })).toBeVisible();
   await expect(page.getByText(/protected iPad operator Notify queue/i)).toBeVisible();

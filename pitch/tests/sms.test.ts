@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { twilioSignature, senderKey, readBoundedBody, readiness, twiml } from '../functions/api/demo/sms/_transport.js';
 import { interpretMessage, localDate, validIntent } from '../functions/api/demo/sms/_ai.js';
-import { HELP, planReply } from '../functions/api/demo/sms/_workflow.js';
+import { commandFor, HELP, OPT_IN_REQUIRED, planReply } from '../functions/api/demo/sms/_workflow.js';
 import { onRequestPost } from '../functions/api/demo/sms/inbound.js';
 import { onRequestPost as statusCallback } from '../functions/api/demo/sms/status.js';
 import { onRequestPost as rehearse, onRequestGet as smsReadiness } from '../functions/api/demo/sms/rehearse.js';
@@ -192,13 +192,63 @@ describe('reservation conversation', () => {
 });
 
 describe('inbound RPC integration contract', () => {
+  it.each([
+    ['first reservation request', 'two Tuesday 7 PM indoors', {}],
+    ['unsupported JOIN keyword', 'JOIN', {}],
+    ['booking confirmation', 'YES', {}],
+    ['cancellation confirmation', 'CONFIRM CANCEL', {}],
+    ['booking lookup', 'VIEW', {}],
+    ['media message', 'a photo', { NumMedia: '1' }],
+    ['long message', 'x'.repeat(641), {}]
+  ])('requires explicit opt-in before processing %s', async (_description, body, extra) => {
+    const calls: Record<string, unknown>[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      expect(url).toContain('/rpc/reservation_demo_sms_api');
+      const payload = JSON.parse(String(init.body)).payload; calls.push(payload);
+      return json(payload.op === 'claim'
+        ? { ok: true, status: 'claimed', leaseToken: 'lease-a', consentStatus: 'conversational', state: {} }
+        : { ok: true, replyText: payload.replyText });
+    }));
+    const response = await onRequestPost({ request: await signed(body, extra), env });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('text START');
+    expect(calls.map(item => item.op)).toEqual(['claim', 'finish']);
+    expect(calls[0].optOutType).toBeUndefined();
+    expect(calls[1]).toMatchObject({ replyText: OPT_IN_REQUIRED });
+    expect(calls[1].criteria).toBeUndefined();
+  });
+
+  it.each(['START', 'UNSTOP', 'RESUME'])('records %s as explicit opt-in without AI or booking actions', async keyword => {
+    const calls: Record<string, unknown>[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      expect(url).toContain('/rpc/reservation_demo_sms_api');
+      const payload = JSON.parse(String(init.body)).payload; calls.push(payload);
+      return json(payload.op === 'claim'
+        ? { ok: true, status: 'claimed', leaseToken: 'lease-a', consentStatus: 'opted_in', state: {} }
+        : { ok: true, replyText: payload.replyText });
+    }));
+    const response = await onRequestPost({ request: await signed(keyword), env });
+    expect(await response.text()).toContain('You are opted in');
+    expect(calls.map(item => item.op)).toEqual(['claim', 'finish']);
+    expect(calls[0].optOutType).toBe('START');
+  });
+
+  it('preserves provider opt-in, booking confirmation and cancellation keyword boundaries', () => {
+    expect(commandFor('RESUME', 'START')).toBe('START');
+    expect(commandFor('YES')).toBe('');
+    expect(commandFor('JOIN')).toBe('');
+    expect(commandFor('CANCEL')).toBe('STOP');
+    expect(commandFor('cancel reservation')).toBe('');
+    expect(commandFor('CONFIRM CANCEL')).toBe('');
+  });
+
   it('connects signed inbound, AI extraction, search and hold to a persisted offer before replying', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(now);
     const calls: Record<string, unknown>[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
       if (url === 'https://api.openai.com/v1/responses') return json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(intent) }] }] });
       const payload = JSON.parse(String(init.body)).payload; calls.push(payload);
-      if (payload.op === 'claim') return json({ ok: true, status: 'claimed', leaseToken: 'lease-a', state: {} });
+      if (payload.op === 'claim') return json({ ok: true, status: 'claimed', leaseToken: 'lease-a', consentStatus: 'opted_in', state: {} });
       if (payload.action === 'search') return json({ ok: true, slots: [{ ...criteria, exact: true, seating: [{ section: 'indoor' }] }] });
       if (payload.action === 'hold') return json({ ok: true, expiresAt: '2026-09-13T19:05:00Z' });
       return json({ ok: true, replyText: payload.replyText });
@@ -268,7 +318,7 @@ describe('inbound RPC integration contract', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
       if (url.includes('api.openai.com')) throw new Error('upstream timeout');
       const payload = JSON.parse(String(init.body)).payload; calls.push(payload.op);
-      return json(payload.op === 'claim' ? { ok: true, status: 'claimed', leaseToken: 'lease-a', state: {} } : { ok: true, replyText: payload.replyText });
+      return json(payload.op === 'claim' ? { ok: true, status: 'claimed', leaseToken: 'lease-a', consentStatus: 'opted_in', state: {} } : { ok: true, replyText: payload.replyText });
     }));
     const response = await onRequestPost({ request: await signed('two people on Tuesday'), env });
     expect(await response.text()).toContain('could not finish');

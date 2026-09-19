@@ -4737,37 +4737,6 @@ button.timeline-cell:hover,
   padding-top: 4px;
 }
 
-.sms-consent-check {
-  display: grid !important;
-  grid-template-columns: auto 1fr;
-  gap: 10px;
-  align-items: start;
-  border: 1px solid #d9e1ea;
-  border-radius: 12px;
-  padding: 14px;
-  background: #f9fbfd;
-  color: #28323c;
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-.sms-consent-check input {
-  width: 18px;
-  min-height: 18px !important;
-  margin-top: 2px;
-  accent-color: var(--resy-red);
-}
-
-.sms-consent-check span {
-  display: block;
-  font-weight: 800;
-}
-
-.sms-consent-check a {
-  color: var(--blue);
-  font-weight: 950;
-}
-
 .operator-row.notify-row {
   box-shadow: inset 4px 0 0 #f7c948;
 }

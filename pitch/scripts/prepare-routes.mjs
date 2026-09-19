@@ -12,7 +12,6 @@ if (existsSync(redirects)) unlinkSync(redirects);
 
 const smsUrls = {
   program: 'https://res.beareberly.com/sms/',
-  reservations: 'https://res.beareberly.com/reservations/',
   privacy: 'https://res.beareberly.com/sms/privacy/',
   terms: 'https://res.beareberly.com/sms/terms/',
   proof: 'https://res.beareberly.com/sms-consent-proof.png',
@@ -30,41 +29,31 @@ const pages = {
       </section>
       <section aria-labelledby="sms-consent">
         <h2 id="sms-consent">How participation works</h2>
-        <p>Once setup is complete, approved testers can opt in from the reservation website by entering their mobile number and checking the text-message consent box when they request a Notify follow-up or ask for reservation updates.</p>
-        <p>Approved testers can also start a conversation by texting <strong>START</strong> to <strong>+1 (209) 709-4194</strong> from their own mobile phone after reading these disclosures and receiving the operator's confirmation that texting is enabled.</p>
-        <p>By checking the consent box or texting START after reviewing these disclosures, you agree to receive automated SMS replies from the Bear Eberly Photos reservation demo about your request. This permission covers reservation availability, confirmations, status, and cancellations. It does not enroll you in marketing texts.</p>
-        <p>Message frequency varies with your requests. Message and data rates may apply. SMS participation is optional and is not a condition of any purchase or of using the web demo.</p>
+        <p>Once setup is complete, invited testers review this page and opt in by texting <strong>START</strong> from their own mobile phone. Wait for the Bear Eberly Photos operator to confirm that texting is enabled before sending a test message.</p>
+        <p>Using the reservation website or adding a synthetic Notify request does not enroll you in SMS. The web demo does not send reservation updates, scheduled reminders, or Notify follow-up texts.</p>
       </section>
       <section class="sms-optin-card" aria-labelledby="sms-review-proof">
-        <h2 id="sms-review-proof">Opt-in proof for carrier review</h2>
-        <p><strong>Opt-in methods:</strong> website checkbox and tester-initiated text keyword. No one is enrolled by default, the checkbox is not preselected, and live texting remains disabled until carrier approval.</p>
+        <h2 id="sms-review-proof">Choose to join the SMS demo</h2>
+        <p><strong>Bear Eberly Photos reservation demo</strong> uses a tester-initiated text keyword. No one is enrolled by default. Live texting remains disabled until carrier approval and operator activation.</p>
         <div class="sms-consent-box" aria-label="SMS consent call to action">
-          <p class="sms-consent-label">Public website opt-in form for review:</p>
-          <form class="sms-proof-form" aria-label="Website SMS opt-in proof form">
-            <label class="sms-proof-field" for="smsProofMobile">
-              Mobile number
-              <input id="smsProofMobile" name="smsProofMobile" type="tel" placeholder="(209) 555-0198" autocomplete="tel" />
-            </label>
-            <label class="sms-proof-consent" for="smsProofConsent">
-              <input id="smsProofConsent" name="smsProofConsent" type="checkbox" />
-              <span>I agree to receive automated text replies from the Bear Eberly Photos reservation demo about this requested table, including availability, confirmation, status, and cancellation messages. Message frequency varies. Message and data rates may apply. Reply STOP to opt out and HELP for help. See <a href="/sms/privacy/">${smsUrls.privacy}</a> and <a href="/sms/terms/">${smsUrls.terms}</a>.</span>
-            </label>
-            <button type="button">Proof only while carrier approval is pending</button>
-          </form>
           <p class="sms-consent-label">Text this exact keyword to opt in after the operator confirms activation:</p>
           <p class="sms-keyword"><span>START</span> to <span>+1 (209) 709-4194</span></p>
-          <p>Review the SMS privacy notice at <a href="/sms/privacy/">${smsUrls.privacy}</a> and SMS terms at <a href="/sms/terms/">${smsUrls.terms}</a> before using either opt-in method.</p>
+          <p>By texting START after reviewing these disclosures, you agree to receive automated SMS replies from the Bear Eberly Photos reservation demo about your requests, including availability, clarification questions, confirmations, status, and cancellations. All bookings are synthetic. No real restaurant table is reserved.</p>
+          <p>Message frequency varies with your requests. Message and data rates may apply. Reply <strong>STOP</strong> to opt out or <strong>HELP</strong> for help.</p>
+          <p>SMS participation is optional and is not a condition of purchase or web demo use. No marketing subscription is included.</p>
+          <p>Before texting START, review the SMS privacy notice at <a href="/sms/privacy/">${smsUrls.privacy}</a> and SMS terms at <a href="/sms/terms/">${smsUrls.terms}</a>.</p>
         </div>
         <ol>
-          <li>Website flow: tester opens <strong>${smsUrls.reservations}</strong>, enters a requested reservation or Notify request, enters their mobile number, checks the consent box, and submits the request.</li>
-          <li>Keyword flow: tester opens <strong>${smsUrls.program}</strong>, reviews the disclosure, privacy notice, and terms, then sends <strong>START</strong> to <strong>+1 (209) 709-4194</strong> only if they choose to opt in.</li>
-          <li>The first automated reply identifies Bear Eberly Photos, states that this is a synthetic reservation demo, includes message frequency and rate disclosures, and explains STOP and HELP.</li>
+          <li>The invited tester opens <strong>${smsUrls.program}</strong> and reads the disclosures, privacy notice, and terms.</li>
+          <li>After the operator confirms activation, the tester chooses to send <strong>START</strong> to <strong>+1 (209) 709-4194</strong> from their own phone.</li>
+          <li>The enrollment reply identifies Bear Eberly Photos, states that this is a synthetic reservation demo, includes message frequency and rate disclosures, and explains STOP and HELP. The tester can then send a demo reservation request.</li>
         </ol>
         <p>Hosted screenshot for review: <a href="/sms-consent-proof.png">${smsUrls.proof}</a>.</p>
       </section>
       <section aria-labelledby="sms-controls">
         <h2 id="sms-controls">Stop messages or get help</h2>
         <p>Reply <strong>STOP</strong> to opt out. You may receive a final opt-out confirmation, then automated conversation replies stop. Reply <strong>HELP</strong> for program information and help.</p>
+        <p>To cancel a demo booking, text <strong>cancel reservation</strong>, review the details, then reply <strong>CONFIRM CANCEL</strong>. The word <strong>CANCEL</strong> by itself stops SMS messages; it does not cancel a booking.</p>
         <p>SMS help is available only after messaging is enabled; replies may not be delivered while setup is pending. For setup questions now, contact the Bear Eberly Photos operator who invited you to the demo.</p>
       </section>
       <section aria-labelledby="sms-ai">
@@ -118,7 +107,8 @@ const pages = {
       <section aria-labelledby="terms-program">
         <h2 id="terms-program">Program and participation</h2>
         <p>Bear Eberly Photos operates this optional SMS software demonstration at +1 (209) 709-4194. It is currently limited to invited, controlled testers after the operator confirms activation. Use a mobile number you own or are authorized to use.</p>
-        <p>Checking the website consent box or initiating a conversation by texting START after reviewing the <a href="/sms/">program and consent disclosures</a> requests automated replies concerning that demo conversation. Messages can include questions about a requested reservation and responses to requested demo booking actions. Message frequency varies with your requests. Message and data rates may apply.</p>
+        <p>Texting START after reviewing the <a href="/sms/">program and consent disclosures</a> opts you in to automated replies concerning your demo conversation. Messages can include questions about a requested reservation and responses to requested demo booking actions. Message frequency varies with your requests. Message and data rates may apply.</p>
+        <p>Website reservations and synthetic Notify requests do not enroll you in SMS or trigger texts. The SMS program does not send scheduled reminders or waitlist follow-up messages.</p>
         <p>SMS consent is optional and is not a condition of purchase or web demo use. No marketing subscription is included.</p>
       </section>
       <section aria-labelledby="terms-demo">
@@ -129,6 +119,7 @@ const pages = {
       <section aria-labelledby="terms-stop">
         <h2 id="terms-stop">Opt-out and help</h2>
         <p>Reply <strong>STOP</strong> to stop automated conversation messages. A final opt-out confirmation may be sent. Reply <strong>HELP</strong> for program information and help once messaging is enabled.</p>
+        <p>To cancel a demo reservation, text <strong>cancel reservation</strong> and then <strong>CONFIRM CANCEL</strong> when asked. Texting <strong>CANCEL</strong> alone opts out of SMS and does not cancel a booking.</p>
         <p>During setup, contact the Bear Eberly Photos operator who invited you to the demo. Messages, including HELP replies, can be delayed or unavailable because of setup status, carrier filtering, network availability, or service interruptions.</p>
       </section>
       <section aria-labelledby="terms-privacy">
@@ -174,13 +165,6 @@ const renderSmsPage = (route, page) => `<!doctype html>
       .sms-optin-card { border: 1px solid #d8d0c4; border-radius: 24px; padding: 24px; background: #fffaf1; box-shadow: 0 18px 45px rgba(64, 45, 25, .08); }
       .sms-consent-box { margin: 18px 0; padding: 18px; border: 2px solid var(--action-red); border-radius: 18px; background: #fff; }
       .sms-consent-label { margin-bottom: 8px; color: #5b342e; font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
-      .sms-proof-form { display: grid; gap: 12px; margin: 12px 0 18px; }
-      .sms-proof-field { display: grid; gap: 6px; color: #39241f; font-size: 14px; font-weight: 800; }
-      .sms-proof-field input { min-height: 46px; width: 100%; padding: 0 14px; border: 1px solid #d8d0c4; border-radius: 12px; background: #fffdf8; color: var(--ink); font: inherit; }
-      .sms-proof-consent { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 11px; padding: 14px; border: 1px solid #e4dccf; border-radius: 14px; background: #fbf6ec; color: #28323c; font-size: 14px; line-height: 1.45; }
-      .sms-proof-consent input { width: 19px; min-width: 19px; height: 19px; margin-top: 2px; accent-color: var(--action-red); }
-      .sms-proof-consent span { font-weight: 750; }
-      .sms-proof-form button { min-height: 42px; padding: 0 16px; border: 1px solid #191919; border-radius: 999px; background: #191919; color: #fff; font: inherit; font-size: 13px; font-weight: 800; }
       .sms-keyword { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--ink); font-size: clamp(22px, 3vw, 34px); font-weight: 800; line-height: 1.15; }
       .sms-keyword span { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; padding: 6px 12px; border-radius: 12px; background: #191919; color: #fff; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
       .sms-info-status { border-left: 3px solid var(--action-red); padding: 3px 0 3px 20px; margin: 28px 0 38px; color: #404040; font-size: 15px; }
@@ -223,7 +207,7 @@ const renderSmsPage = (route, page) => `<!doctype html>
           ${page.body}
           <footer class="sms-info-footer">
             <p>Bear Eberly Photos · Reservation software demonstration</p>
-            <p>Last updated September 14, 2026</p>
+            <p>Last updated September 19, 2026</p>
           </footer>
         </article>
       </div>

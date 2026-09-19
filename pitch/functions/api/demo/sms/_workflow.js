@@ -1,14 +1,15 @@
 import { interpretMessage, localDate } from './_ai.js';
 
 export const BRAND = 'Bear Eberly Photos reservation demo';
-export const HELP = `${BRAND}: synthetic bookings only, no real restaurant table. Text a date, time with AM/PM, party size and indoor/outdoor. VIEW shows your demo booking. STOP opts out; START resumes. Help: https://res.beareberly.com/sms`;
+export const HELP = `${BRAND}: synthetic bookings only, no real restaurant table. Text START to opt in, then send date, time with AM/PM, party size and indoor/outdoor. VIEW shows your demo booking. STOP opts out. Help: https://res.beareberly.com/sms/`;
 export const FAILURE = `${BRAND}: I could not finish that request safely. Reply VIEW to check any existing demo booking, or send your request again. No real restaurant reservation is made.`;
+export const OPT_IN_REQUIRED = `${BRAND}: To join this optional SMS demo, review https://res.beareberly.com/sms/ and text START to agree to automated reservation replies. No booking has been made. Message frequency varies. Message and data rates may apply. HELP for help; STOP to opt out.`;
 
 export function commandFor(body, optOutType) {
   if (['STOP', 'START', 'HELP'].includes(optOutType)) return optOutType;
   const text = body.trim().toUpperCase();
   if (['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'REVOKE', 'OPTOUT'].includes(text)) return 'STOP';
-  if (['START', 'UNSTOP'].includes(text)) return 'START';
+  if (['START', 'UNSTOP', 'RESUME'].includes(text)) return 'START';
   if (['HELP', 'INFO'].includes(text)) return 'HELP';
   return '';
 }
@@ -30,7 +31,7 @@ export async function planReply({ body, command, state, action, env, now = new D
   let criteria = { ...(state.criteria || {}) };
   const text = body.trim().toUpperCase();
   if (command === 'STOP') return { replyText: `${BRAND}: you are opted out. No more automated replies. Text START to resume.` };
-  if (command === 'START') return { replyText: `${BRAND}: welcome. Replies resumed for your requests. Synthetic bookings only. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. https://res.beareberly.com/sms` };
+  if (command === 'START') return { replyText: `${BRAND}: You are opted in to automated replies about your demo reservation requests. Synthetic bookings only. Message frequency varies. Message and data rates may apply. Reply HELP for help or STOP to opt out. https://res.beareberly.com/sms/` };
   if (command === 'HELP') return { replyText: HELP };
 
   // The model cannot confirm a reservation or choose which booking to cancel.

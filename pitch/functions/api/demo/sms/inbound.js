@@ -1,5 +1,5 @@
 import { allowedPhone, publicOrigin, readiness, rpc, senderKey, SmsError, twiml, verifiedForm } from './_transport.js';
-import { commandFor, FAILURE, planReply } from './_workflow.js';
+import { commandFor, FAILURE, OPT_IN_REQUIRED, planReply } from './_workflow.js';
 
 export async function onRequestPost({ request, env }) {
   try {
@@ -24,7 +24,10 @@ export async function onRequestPost({ request, env }) {
     const lease = { ...identity, leaseToken: claim.leaseToken };
     let planned;
     try {
-      if (Number(form.get('NumMedia') || 0) > 0 && !command) planned = { criteria: {}, replyText: 'Bear Eberly Photos reservation demo: please send your request as text. Images and attachments are not processed. STOP opts out.' };
+      // A first message creates a conversational record, not SMS enrollment.
+      // Require an explicit keyword opt-in before interpretation or booking.
+      if (!command && claim.consentStatus !== 'opted_in') planned = { replyText: claim.consentStatus === 'opted_out' ? '' : OPT_IN_REQUIRED };
+      else if (Number(form.get('NumMedia') || 0) > 0 && !command) planned = { criteria: {}, replyText: 'Bear Eberly Photos reservation demo: please send your request as text. Images and attachments are not processed. STOP opts out.' };
       else if (body.length > 640 && !command) planned = { criteria: {}, replyText: 'Bear Eberly Photos reservation demo: please shorten your request to 640 characters or fewer. Include date, time with AM/PM, party size and seating. STOP opts out.' };
       else planned = await planReply({ body, command, state: claim.state || {}, env, action: (action, data) => rpc(env, { op: 'action', ...lease, action, data }) });
     } catch { planned = { criteria: {}, replyText: FAILURE }; }

@@ -298,7 +298,7 @@ function ReservationsPage() {
               <div>
                 <p className="demo-tag">Notify demo</p>
                 <h2 id="notify-request-title">Join the Notify list for this time</h2>
-                <p>No exact table matched {time} for {partySize} {partySize === 1 ? 'guest' : 'guests'}. Add a synthetic request so the iPad host queue can follow up if a matching table opens.</p>
+                <p>No exact table matched {time} for {partySize} {partySize === 1 ? 'guest' : 'guests'}. Add a synthetic request to demonstrate how the iPad host queue tracks interest in a matching table.</p>
               </div>
               <form onSubmit={submitNotify} className="guest-form notify-form">
                 <div className="field-row">
@@ -306,11 +306,8 @@ function ReservationsPage() {
                   <label htmlFor="notifyContact">Mobile<input id="notifyContact" name="notifyContact" required defaultValue="(209) 555-0198" autoComplete="tel" /></label>
                 </div>
                 <label htmlFor="notifyNote">Optional note<textarea id="notifyNote" name="notifyNote" maxLength={180} defaultValue={`Requested ${time} ${section || 'either seating'}.`} /></label>
-                <label className="sms-consent-check" htmlFor="notifySmsConsent">
-                  <input id="notifySmsConsent" name="notifySmsConsent" type="checkbox" required />
-                  <span>I agree to receive automated text replies from the Bear Eberly Photos reservation demo about this requested table, including availability, confirmation, status, and cancellation messages. Message frequency varies. Message and data rates may apply. Reply STOP to opt out and HELP for help. See <a href="/sms/privacy">privacy</a> and <a href="/sms/terms">terms</a>.</span>
-                </label>
-                <p className="demo-warning">This creates a protected iPad queue item only. Live text sending stays off until carrier approval.</p>
+                <p className="demo-warning">Use sample contact details. This creates a protected iPad queue item only. It does not enroll you in SMS or send Notify follow-up texts.</p>
+                <p>Invited SMS testers can review the separate <a href="/sms">SMS program and START opt-in instructions</a>. Texting setup is still pending.</p>
                 <button type="submit" disabled={busy || notifyBusy}>{notifyBusy ? 'Adding...' : 'Add Notify request'}</button>
               </form>
             </section>
@@ -340,11 +337,8 @@ function ReservationsPage() {
                 <label htmlFor="email">Email<input id="email" name="email" required type="email" defaultValue="demo@example.invalid" autoComplete="email" /></label>
                 <label htmlFor="mobile">Mobile<input id="mobile" name="mobile" required defaultValue="(209) 555-0199" autoComplete="tel" /></label>
                 <label htmlFor="request">Optional request<textarea id="request" name="request" maxLength={160} defaultValue="Demo note, not saved to a real guest profile." /></label>
-                <label className="sms-consent-check" htmlFor="bookingSmsConsent">
-                  <input id="bookingSmsConsent" name="bookingSmsConsent" type="checkbox" />
-                  <span>Send me automated text updates from the Bear Eberly Photos reservation demo about this reservation, including confirmation, status, and cancellation messages. Message frequency varies. Message and data rates may apply. Reply STOP to opt out and HELP for help. See <a href="/sms/privacy">privacy</a> and <a href="/sms/terms">terms</a>.</span>
-                </label>
-                <p className="demo-warning">No real reservation, email, text message, payment, or Resy account action will happen. Live texting stays off until carrier approval.</p>
+                <p className="demo-warning">No real reservation, email, text message, payment, or Resy account action will happen. This form does not enroll you in SMS.</p>
+                <p>Invited SMS testers can review the separate <a href="/sms">SMS program and START opt-in instructions</a>. Texting setup is still pending.</p>
                 <button type="submit" disabled={busy}>{busy ? 'Confirming...' : 'Confirm demo reservation'}</button>
               </form>
             </section>
