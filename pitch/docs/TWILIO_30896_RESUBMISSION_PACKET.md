@@ -1,6 +1,6 @@
 # Twilio Error 30896 correction and resubmission
 
-Prepared September 19, 2026. This replaces the earlier draft that described website-checkbox enrollment, JOIN, and proactive waitlist texts. Those claims did not match the implemented SMS program. The existing campaign is rejected; corrected code and documentation are not carrier approval.
+Prepared September 19, 2026. This replaces the earlier draft that described website-checkbox enrollment, JOIN, and proactive waitlist texts. Those claims did not match the implemented SMS program. The existing campaign was resubmitted on September 19 and its refreshed Console status is In review. This is not carrier approval. Intended response values below match the implementation and saved service; the registration detail still displays its original response fields as described below.
 
 ## Scope and registration
 
@@ -65,3 +65,33 @@ Bear Eberly Photos reservation demo: synthetic bookings only, no real restaurant
 - Edit and resubmit the existing campaign, not a duplicate. The current [Twilio Error 30896 guide](https://www.twilio.com/docs/api/errors/30896) states there is no new vetting fee when the same campaign is resubmitted. Inspect the actual console for any unexpected new charge or agreement.
 - Verify the submitted status and persisted fields after resubmission. In review is not approved.
 - After campaign verification and matching number registration, follow the controlled activation checklist in ../README.md. No live delivery has yet been verified.
+
+## Verified submission outcome, September 19
+
+Application release 2b6a24202a0854aaf5c5abb1ae9bce9242ee60f3 was deployed in successful GitHub Actions run 35457485491. Public SMS pages, hashed frontend assets, and the replacement proof screenshot were verified. SMS remains disabled. All 47 tests passed.
+
+The same campaign was resubmitted through Edit & resubmit. Twilio's precheck continued to require a web-form checkbox despite keyword-only enrollment; manual submission was accepted without a new fee or agreement screen. After a refresh, the campaign shows In review and retains the same SID, brand and service. New description, all five samples, and the keyword-only message flow persisted.
+
+The campaign detail still displays the old opt-in reply (welcome / Replies resumed), default opt-out reply, and default HELP reply. The resubmission form accepted replacements but the persisted detail does not reflect them. The service's separate saved Advanced Opt-Out configuration was reloaded and verified with the intended START, STOP and HELP text; Advanced Opt-Out remains disabled. These are separate facts, not proof that registration metadata synchronized.
+
+[Twilio's campaign update guide](https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/troubleshooting-a2p-brands/troubleshooting-and-rectifying-a2p-campaigns#41-updating-a-campaign-in-place-via-the-api) documents that keyword opt-in, opt-out and HELP details cannot be changed by the described UPDATE API. It is a beta API guide and does not conclusively explain the current Console behavior. Preserve this in-review campaign and obtain support clarification before any replacement or repeated submission.
+
+## Prepared support request, not sent
+
+Subject: Error 30896 resubmission accepted, but registered keyword responses did not update
+
+Hello Twilio Support,
+
+I edited and resubmitted existing campaign CM8d44946c7f70495989a50cad69b9cf3f on September 19, 2026. It is now In review under approved Bear Eberly Photos brand BN14e9b9a0408d8bbf95e53dd28493d4cb and Messaging Service MG9897218cd0225c713874bc0733f26971.
+
+The new description, five samples, and SMS-keyword-only message flow persisted. However, the opt-in, opt-out and HELP response fields still show the old values in the campaign detail even though I entered replacements in Edit & resubmit. The dedicated service's saved responses already match the intended replacements. Advanced Opt-Out and application SMS sending remain disabled.
+
+Please confirm which response text the carrier reviewers see and whether these three registration fields can be corrected on the existing campaign without creating a new campaign or charging another vetting fee. Also please review the automated precheck's web-form phone-field/checkbox requirement: enrollment is tester-initiated SMS keyword, not a website form. The public call to action is https://res.beareberly.com/sms/ with privacy https://res.beareberly.com/sms/privacy/, terms https://res.beareberly.com/sms/terms/, and screenshot https://res.beareberly.com/sms-consent-proof.png.
+
+Intended opt-in response: Bear Eberly Photos reservation demo: You are opted in to automated replies about your demo reservation requests. Synthetic bookings only. Message frequency varies. Message and data rates may apply. Reply HELP for help or STOP to opt out. https://res.beareberly.com/sms/
+
+Intended opt-out response: Bear Eberly Photos reservation demo: you are opted out. No more automated replies. Text START to resume.
+
+Intended HELP response: Bear Eberly Photos reservation demo: synthetic bookings only, no real restaurant table. Text START to opt in, then send date, time with AM/PM, party size and indoor/outdoor. VIEW shows your demo booking. STOP opts out. Help: https://res.beareberly.com/sms/
+
+Please preserve the existing number, brand, service and campaign. Do not enable sending or create any paid replacement.
