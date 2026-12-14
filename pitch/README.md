@@ -52,12 +52,13 @@ Local Pages dev runs at `http://localhost:8788`.
 ```bash
 npm test
 npm run typecheck
+npm run check:functions
 npm run audit:runtime
 node scripts/demo-api-regression.mjs
 PLAYWRIGHT_BASE_URL=http://localhost:8788 DEMO_OPERATOR_TOKEN=<token> npm run test:e2e
 ```
 
-The deploy workflow runs the type check and `audit:runtime` gate before the build. React is the only browser runtime dependency; Vite, TypeScript, Vitest, Playwright, accessibility tooling, and their type packages are development dependencies. A full `npm audit` may still report advisories in the pinned development toolchain. Do not run `npm audit fix --force` without reviewing the locked-version change against the visual and browser test matrix.
+The deploy workflow runs the type check, Pages Functions syntax check, and `audit:runtime` gate before the build. React is the only browser runtime dependency; Vite, TypeScript, Vitest, Playwright, accessibility tooling, and their type packages are development dependencies. A full `npm audit` may still report advisories in the pinned development toolchain. Do not run `npm audit fix --force` without reviewing the locked-version change against the visual and browser test matrix.
 
 The API regression covers reset, availability search, Notify creation and operator update, timed table block creation and blocked-table seating rejection, hold release, hold retry, confirm retry, wrong-token rejection, view, protected operator reservation detail edit, protected operator table assignment, change, cancel, no-show, operator list, one-table concurrency, and direct private schema isolation. The Playwright suite covers desktop, iPad sized, and phone sized booking and operator flows, plus automated accessibility smoke checks.
 

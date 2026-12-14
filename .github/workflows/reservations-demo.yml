@@ -53,6 +53,9 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
+      - name: Check Pages Functions syntax
+        run: npm run check:functions
+
       - name: Runtime dependency audit
         run: npm run audit:runtime
 

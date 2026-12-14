@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { searchAvailability, createHold, confirmReservation, releaseHold, operatorList, operatorAudit, authorizeManager } from '../src/api';
 // @ts-expect-error Cloudflare Pages Function modules are JavaScript runtime entry points.
-import { callSupabaseRpc } from '../functions/api/demo/_shared.js';
+import { callSupabaseRpc, json } from '../functions/api/demo/_shared.js';
 
 describe('client API wrapper', () => {
   beforeEach(() => {
@@ -15,6 +15,14 @@ describe('client API wrapper', () => {
   });
 
   afterEach(() => vi.unstubAllGlobals());
+
+  it('adds a non-sensitive request correlation ID to API responses', async () => {
+    const response = json({ ok: true });
+    const requestId = response.headers.get('x-request-id');
+    expect(requestId).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toEqual({ ok: true });
+  });
 
   it('posts search criteria without exposing server secrets', async () => {
     await searchAvailability({ date: '2026-09-11', time: '19:30', partySize: 2, section: 'indoor' });

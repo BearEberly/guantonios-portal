@@ -669,3 +669,11 @@ The iPad client now requests a fresh grant for each sensitive attempt, including
 GitHub Actions run `49341952948` completed successfully after documenting `DEMO_MANAGER_GRANTS_REQUIRED=true` in `.dev.vars.example`. Live health now reports release `cf0dae135013ee23f593b4f193ebcb2f12941895`, backend ready, SMS disabled, manager approval unconfigured, and manager grants required.
 
 The synthetic reset route is now explicitly local-only. Production `wrangler.toml` sets `DEMO_RESET_ENABLED=false`; the local `cf:dev` script binds it to `true` for disposable test runs. The health endpoint reports `demoResetEnabled`, and a disabled route returns `demo_reset_disabled` after operator authentication instead of invoking the Supabase reset RPC. This closes the P0 shared-dataset reset exposure without changing the local regression workflow.
+
+## December 14, 2026 release diagnostics and Functions syntax gate
+
+The release pipeline now runs `npm run check:functions`, a deterministic Node script that walks every Cloudflare Pages Function and runs `node --check` before the runtime audit and deployment. This catches malformed edge JavaScript that a frontend-only build does not parse. The current checkout contains 28 Pages Functions and all pass the syntax gate.
+
+Every JSON response from the reservation edge helpers now carries a fresh `x-request-id` response header while retaining `no-store`, `nosniff`, and `noindex` protections. The ID is diagnostic only and never contains a guest, staff, token, or database value. A unit test verifies the format and cache policy. The request ID is intended for restricted support logs and incident handoff; it is not an authorization credential.
+
+Local verification passed `npm run check:functions`, `npm run typecheck`, Vitest with 63 passing tests, `npm run build`, `npm run audit:runtime` with zero runtime vulnerabilities, and `git diff --check`. No database, DNS, SMS, or production data changed in this pass.

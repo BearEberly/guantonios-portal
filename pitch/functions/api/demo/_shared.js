@@ -6,7 +6,11 @@ const SECURITY_HEADERS = {
 };
 
 export function json(data, status = 200) {
-  return new Response(JSON.stringify(data), { status, headers: SECURITY_HEADERS });
+  const requestId = crypto.randomUUID();
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...SECURITY_HEADERS, 'x-request-id': requestId }
+  });
 }
 
 export async function readJson(request) {
