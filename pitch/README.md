@@ -81,6 +81,8 @@ The current build also requires these additive Supabase migrations before the wo
 
 The Functions intentionally return HTTP 503 until the readiness RPC exists. Do not restore the old meta or search fallback, because those paths can run demo seed or hold-expiry writes during a read.
 
+JSON Pages Function requests are capped at 32 KiB before parsing. Oversized or malformed bodies fail as `invalid_json`; the cap applies to guest, Manage, operator, and manager JSON routes and does not affect the separate signed Twilio form webhook.
+
 ## Deployment
 
 Cloudflare Pages project: `res-beareberly`

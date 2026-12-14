@@ -4,6 +4,7 @@ const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
   'x-robots-tag': 'noindex, nofollow'
 };
+const MAX_JSON_BODY_BYTES = 32 * 1024;
 
 export function json(data, status = 200) {
   const requestId = crypto.randomUUID();
@@ -14,8 +15,12 @@ export function json(data, status = 200) {
 }
 
 export async function readJson(request) {
+  const declaredLength = Number(request.headers.get('content-length') || 0);
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_JSON_BODY_BYTES) return null;
   try {
-    return await request.json();
+    const text = await request.text();
+    if (new TextEncoder().encode(text).byteLength > MAX_JSON_BODY_BYTES) return null;
+    return JSON.parse(text);
   } catch {
     return null;
   }

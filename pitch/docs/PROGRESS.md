@@ -681,3 +681,9 @@ Local verification passed `npm run check:functions`, `npm run typecheck`, Vitest
 Production verification for the release diagnostics pass: GitHub Actions run `49344573041` completed successfully for commit `018e6d52139bb6b12b356054453e661e1ebc6b56`. The live health endpoint returned `ok=true`, `backend=ready`, `smsDatabaseReady=true`, `smsEnabled=false`, `managerApprovalConfigured=false`, `managerApprovalGrantsRequired=true`, `demoResetEnabled=false`, and the matching release. A live JSON response included a UUID-shaped `x-request-id` and retained `cache-control: no-store`, `x-content-type-options: nosniff`, and `x-robots-tag: noindex, nofollow`. The public home, reservations, Manage, operator shell, and SMS policy routes returned HTTP 200. An unauthenticated operator list request returned 401 `operator_unauthorized`; an authenticated production reset attempt returned 403 `demo_reset_disabled`. No real booking, SMS, database write, or reset occurred.
 
 The evidence-only follow-up commit `86738eee065a78c1d5f92f6ca8b4deb499c2d1c6` deployed successfully in run `49344977173`; live health now reports that matching release with the same backend and safety flags. No runtime code or database behavior changed in that follow-up.
+
+## December 14, 2026 edge JSON input cap
+
+The shared Pages Function JSON reader now rejects bodies larger than 32 KiB before JSON parsing, using both the declared content length and the encoded body size. This bounds guest, Manage, operator, and manager JSON input without changing the signed Twilio form handler. The existing invalid-body response remains `invalid_json`, so the client does not receive parser details. A unit test covers the cap.
+
+Local verification passed the Functions syntax gate, TypeScript, Vitest with 64 passing tests, the production build, the runtime audit with zero vulnerabilities, and `git diff --check`. This change is still local until its deployment run is recorded below.

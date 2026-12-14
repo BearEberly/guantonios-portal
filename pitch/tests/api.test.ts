@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { searchAvailability, createHold, confirmReservation, releaseHold, operatorList, operatorAudit, authorizeManager } from '../src/api';
 // @ts-expect-error Cloudflare Pages Function modules are JavaScript runtime entry points.
-import { callSupabaseRpc, json } from '../functions/api/demo/_shared.js';
+import { callSupabaseRpc, json, readJson } from '../functions/api/demo/_shared.js';
 
 describe('client API wrapper', () => {
   beforeEach(() => {
@@ -22,6 +22,16 @@ describe('client API wrapper', () => {
     expect(requestId).toMatch(/^[0-9a-f-]{36}$/i);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await response.json()).toEqual({ ok: true });
+  });
+
+  it('rejects oversized JSON bodies before parsing them', async () => {
+    const body = JSON.stringify({ note: 'x'.repeat(32 * 1024) });
+    const request = new Request('https://res.beareberly.com/api/demo/notify', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'content-length': String(new TextEncoder().encode(body).byteLength) },
+      body
+    });
+    await expect(readJson(request)).resolves.toBeNull();
   });
 
   it('posts search criteria without exposing server secrets', async () => {
