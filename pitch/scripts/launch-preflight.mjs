@@ -1,3 +1,5 @@
+import { loadRulebook, validateRulebook } from './rulebook-check.mjs';
+
 const DEFAULT_ORIGIN = 'https://res.beareberly.com';
 const PUBLIC_ROUTES = ['/', '/reservations/', '/manage/', '/operator/', '/sms/', '/sms/privacy/', '/sms/terms/'];
 
@@ -46,6 +48,17 @@ try {
     checks.push(check('production backend, not demo', body?.demo === false, body?.demo === false ? 'production mode' : 'demo mode'));
     checks.push(check('manager approval configured', body?.managerApprovalConfigured === true, body?.managerApprovalConfigured === true ? 'configured' : 'not configured'));
     checks.push(check('SMS enabled only when approved', body?.smsEnabled === true, body?.smsEnabled === true ? 'enabled' : 'disabled'));
+    const rulebookPath = args.get('rulebook');
+    if (!rulebookPath) {
+      checks.push(check('manager-approved rulebook supplied', false, 'pass --rulebook with the private validated rulebook'));
+    } else {
+      try {
+        const rulebook = validateRulebook(loadRulebook(String(rulebookPath)), { strict: true });
+        checks.push(check('manager-approved rulebook supplied', rulebook.ok, rulebook.ok ? `${rulebook.summary.pass} checks passed` : `${rulebook.summary.fail} failures, ${rulebook.summary.warn} warnings`));
+      } catch (error) {
+        checks.push(check('manager-approved rulebook supplied', false, error?.message || 'could not read rulebook'));
+      }
+    }
   }
 } catch (error) {
   checks.push(check('health responds', false, error?.name === 'AbortError' ? 'timeout' : 'request failed'));
