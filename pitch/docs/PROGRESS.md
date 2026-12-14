@@ -705,3 +705,13 @@ Added `npm run launch:preflight`, a read-only production gate that checks the he
 The existing `check:functions` command now also parses every supporting `scripts/*.mjs` file, including the new preflight. Local syntax, TypeScript, tests, build, runtime audit, and diff checks remain required before deployment.
 
 Production verification for the preflight release: GitHub Actions run `49349169574` completed successfully for commit `2a49df3a2751a6f81f19da8c3d92345c977d09b8`. Live demo-mode preflight passed all checks against that release, including health, reset lock, request ID, seven public routes, and anonymous operator denial. Launch-ready mode exited 1 with only these expected blockers: synthetic demo backend, missing production manager credential, and SMS disabled pending carrier approval. It made no booking, reset, database, or SMS mutation.
+
+## December 14, 2026 separate Portal source reconciliation
+
+The separate Guantonios Portal checkout was reviewed read-only for approved restaurant configuration. No files were changed in that project and no data was copied into the reservation pitch.
+
+The evidence is requirements and test material, not production configuration. Its launch review records an uncommitted reservation implementation, zero reservation tables, no reservation contract view, no verified webhook flow, and no authenticated staff-flow test. The rulebook template has empty owners and placeholder operational values. The staff roster template contains `example.invalid` accounts. The ready rulebook and roster under `tests/fixtures/` are synthetic test fixtures, and the availability matrix is a historical public Resy observation that does not establish a private table map or migratable export. The native iPad README explicitly says its wrapper has not been signed, distributed, installed on a restaurant iPad, or validated against live Supabase data.
+
+Because no approved source-of-truth data was present, this project intentionally imported no real table codes, service hours, staff identities, guest records, phone numbers, or SMS settings. The synthetic demo inventory remains isolated until the restaurant supplies a private manager-approved rulebook and staff roster. Old Portal route names and historical SMS consent wording were not copied into the current `res.beareberly.com` operator app.
+
+Next configuration gate: obtain the manager-approved table map, sections, combinations, service hours, booking policy, cancellation/no-show policy, SMS policy, private active staff roster, manager approver, and launch owner. Store those files outside tracked source, run strict validation and a dry-run apply, then review the preview before staging or production publication.
