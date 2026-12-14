@@ -650,4 +650,10 @@ Supabase edge calls now have a 3.5 second per-attempt timeout and a 12 second ov
 
 The separate native iPad wrapper also builds successfully for the iOS Simulator with Xcode 26.3 using `CODE_SIGNING_ALLOWED=NO`. The wrapper source points to the protected `/operator/` route and the native source contract test passes. A physical iPad install, signing identity, and production device acceptance run remain open release gates.
 
+## December 14, 2026 offline mutation safety pass
+
+The public booking, Manage, and protected operator surfaces now observe browser connectivity and explicitly pause availability checks, holds, confirmations, Notify requests, reservation changes, cancellations, status changes, service-stage edits, guest and message edits, waitlist actions, table moves, table blocks, pacing changes, shift notes, and demo reset while offline. The operator keeps the last verified in-memory service view visible, marks synchronization as an error, and tells the staff member to reconnect. No offline command is queued for later replay.
+
+Local verification used a Vite dev server and Playwright with the browser context switched offline after the page loaded. The public booking page showed the offline banner and disabled Search. Manage showed its offline banner and disabled Load reservation. `npm run typecheck`, `npm test` with 58 passing tests, `npm run build`, and `git diff --check` passed.
+
 SMS keeps bare `CANCEL` reserved for carrier opt-out. `CANCEL RESERVATION` and `CANCEL BOOKING` now enter the deterministic linked-booking cancellation flow and still require `CONFIRM CANCEL`. Unit coverage is 54 tests across four files. `npm run typecheck`, `npm test`, and `npm run build` pass locally. The local worker compiles with Wrangler after removing test-only declaration files from the Functions tree. Browser checks used regular Playwright because the Browser plugin was unavailable.

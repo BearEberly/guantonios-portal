@@ -131,10 +131,22 @@ function ReservationsPage() {
   const [exactAvailable, setExactAvailable] = useState(false);
   const [notifyResult, setNotifyResult] = useState<NotifyRequest | null>(null);
   const [notifyBusy, setNotifyBusy] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
   const dates = useMemo(() => Array.from({ length: 10 }, (_, i) => isoDateInLosAngeles(i)), []);
   const criteriaChangedAfterMount = useRef(false);
   const holdOperationKeyRef = useRef<string | null>(null);
   const confirmOperationKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (!criteriaChangedAfterMount.current) {
@@ -155,6 +167,10 @@ function ReservationsPage() {
 
   async function runSearch(event?: FormEvent) {
     event?.preventDefault();
+    if (!isOnline) {
+      setStatus('Availability cannot be checked while offline. Reconnect and try again.');
+      return;
+    }
     setBusy(true);
     setSelected(null);
     setHold(null);
@@ -183,6 +199,10 @@ function ReservationsPage() {
   }
 
   async function startHold(slot: AvailabilitySlot, choice: SeatingSection) {
+    if (!isOnline) {
+      setStatus('A table cannot be held while offline. Reconnect and search again.');
+      return;
+    }
     const idempotencyKey = holdOperationKeyRef.current || makeIdempotencyKey('hold');
     holdOperationKeyRef.current = idempotencyKey;
     setBusy(true);
@@ -211,6 +231,10 @@ function ReservationsPage() {
   async function submitBooking(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!hold?.holdId || !hold.holdToken) return;
+    if (!isOnline) {
+      setStatus('A reservation cannot be confirmed while offline. Reconnect and search again.');
+      return;
+    }
     const form = new FormData(event.currentTarget);
     const idempotencyKey = confirmOperationKeyRef.current || makeIdempotencyKey('confirm');
     confirmOperationKeyRef.current = idempotencyKey;
@@ -242,6 +266,10 @@ function ReservationsPage() {
 
   async function submitNotify(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!isOnline) {
+      setStatus('Notify cannot be added while offline. Reconnect and try again.');
+      return;
+    }
     const form = new FormData(event.currentTarget);
     setNotifyBusy(true);
     setStatus('Adding your synthetic Notify request to the iPad queue...');
@@ -307,6 +335,7 @@ function ReservationsPage() {
           </p>
         </div>
       </section>
+      {!isOnline && <p className="status-line" role="status">You are offline. Availability, holds, confirmations, and Notify are paused until the connection returns.</p>}
       <section className="booking-shell">
         <div className="booking-main">
           <form id="availability" className="search-card" onSubmit={runSearch} aria-label="Search demo reservations">
@@ -342,7 +371,7 @@ function ReservationsPage() {
                 <option value="outdoor">Outdoor</option>
               </select>
             </label>
-            <button type="submit" disabled={busy}>
+            <button type="submit" disabled={busy || !isOnline}>
               {busy ? 'Searching...' : 'Search'}
             </button>
           </form>
@@ -377,7 +406,7 @@ function ReservationsPage() {
                 </div>
                 <div className="seat-options">
                   {slot.seating.map((seat) => (
-                    <button key={`${slot.slotId}-${seat.section}`} aria-label={seat.label} type="button" onClick={() => startHold(slot, seat.section)} disabled={busy}>
+                    <button key={`${slot.slotId}-${seat.section}`} aria-label={seat.label} type="button" onClick={() => startHold(slot, seat.section)} disabled={busy || !isOnline}>
                       <span>{seat.label}</span>
                       <small>{seat.section === 'indoor' ? 'Dining room' : 'Patio'}</small>
                     </button>
@@ -407,7 +436,7 @@ function ReservationsPage() {
                 <label htmlFor="notifyNote">Optional note<textarea id="notifyNote" name="notifyNote" maxLength={180} defaultValue={`Requested ${time} ${section || 'either seating'}.`} /></label>
                 <p className="demo-warning">Use sample contact details. This creates a protected iPad queue item only. It does not enroll you in SMS or send Notify follow-up texts.</p>
                 <p>Invited SMS testers can review the separate <a href="/sms">SMS program and START opt-in instructions</a>. Texting setup is still pending.</p>
-                <button type="submit" disabled={busy || notifyBusy}>{notifyBusy ? 'Adding...' : 'Add Notify request'}</button>
+                <button type="submit" disabled={busy || notifyBusy || !isOnline}>{notifyBusy ? 'Adding...' : 'Add Notify request'}</button>
               </form>
             </section>
           )}
@@ -450,7 +479,7 @@ function ReservationsPage() {
                 <label htmlFor="request">Optional request<textarea id="request" name="request" maxLength={160} defaultValue="Demo note, not saved to a real guest profile." /></label>
                 <p className="demo-warning">No real reservation, email, text message, payment, or Resy account action will happen. This form does not enroll you in SMS.</p>
                 <p>Invited SMS testers can review the separate <a href="/sms">SMS program and START opt-in instructions</a>. Texting setup is still pending.</p>
-                <button type="submit" disabled={busy}>{busy ? 'Confirming...' : 'Confirm demo reservation'}</button>
+                <button type="submit" disabled={busy || !isOnline}>{busy ? 'Confirming...' : 'Confirm demo reservation'}</button>
               </form>
             </section>
           )}
@@ -517,9 +546,25 @@ function ManagePage() {
   const [section, setSection] = useState<SeatingSection>('indoor');
   const [status, setStatus] = useState('Enter the demo reference and management key.');
   const [busy, setBusy] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   async function load(event?: FormEvent) {
     event?.preventDefault();
+    if (!isOnline) {
+      setStatus('Reservation lookup is paused while offline. Reconnect and try again.');
+      return;
+    }
     setBusy(true);
     try {
       const result = await viewReservation({ reference, manageToken: token });
@@ -539,6 +584,10 @@ function ManagePage() {
 
   async function change(event: FormEvent) {
     event.preventDefault();
+    if (!isOnline) {
+      setStatus('Reservation changes are paused while offline. Reconnect and try again.');
+      return;
+    }
     setBusy(true);
     try {
       const result = await changeReservation({
@@ -561,6 +610,10 @@ function ManagePage() {
 
   async function cancel() {
     if (!window.confirm('Cancel this synthetic demo reservation?')) return;
+    if (!isOnline) {
+      setStatus('Reservation cancellation is paused while offline. Reconnect and try again.');
+      return;
+    }
     setBusy(true);
     try {
       const result = await cancelReservation({ reference, manageToken: token });
@@ -582,6 +635,7 @@ function ManagePage() {
       <section className="manage-card">
         <h1>Manage demo reservation</h1>
         <p>This route changes only synthetic pitch data.</p>
+        {!isOnline && <p className="status-line" role="status">You are offline. Lookup and changes are paused until the connection returns.</p>}
         <form onSubmit={load} className="manage-form">
           <label>
             Reference
@@ -591,7 +645,7 @@ function ManagePage() {
             Management key
             <input value={token} onChange={(e) => setToken(e.target.value)} placeholder="Private browser session key" required />
           </label>
-          <button type="submit" disabled={busy}>
+          <button type="submit" disabled={busy || !isOnline}>
             {busy ? 'Loading...' : 'Load reservation'}
           </button>
         </form>
@@ -635,11 +689,11 @@ function ManagePage() {
                   <option value="outdoor">Outdoor</option>
                 </select>
               </label>
-              <button type="submit" disabled={busy || ['cancelled', 'no_show', 'completed'].includes(reservation.status)}>
+              <button type="submit" disabled={busy || !isOnline || ['cancelled', 'no_show', 'completed'].includes(reservation.status)}>
                 Change demo reservation
               </button>
             </form>
-            <button className="danger" type="button" onClick={cancel} disabled={busy || ['cancelled', 'no_show', 'completed'].includes(reservation.status)}>
+            <button className="danger" type="button" onClick={cancel} disabled={busy || !isOnline || ['cancelled', 'no_show', 'completed'].includes(reservation.status)}>
               Cancel demo reservation
             </button>
           </article>
@@ -1838,6 +1892,15 @@ function OperatorPage() {
     return managerApproved && managerApprovalToken ? managerApprovalToken : undefined;
   }
 
+  function blockOfflineMutation(action: string) {
+    if (isOnline) return false;
+    const message = `Cannot ${action} while this iPad is offline. Reconnect before saving changes.`;
+    setSyncState('error');
+    setSyncMessage(message);
+    setStatus(message);
+    return true;
+  }
+
   function operatorFeedIssueSummary(issues: OperatorState['feedIssues'] = []) {
     if (!issues.length) return '';
     const labels = issues.map((issue) => issue.label);
@@ -1947,6 +2010,7 @@ function OperatorPage() {
 
   async function confirmPendingBookingAction() {
     if (!pendingBookingAction) return;
+    if (blockOfflineMutation('change reservation status')) return;
     const pending = pendingBookingAction;
     if (isDestructiveBookingAction(pending.nextStatus) && requireManagerApproval(pending.nextStatus === 'cancelled' ? 'cancelling this reservation' : 'marking this party no-show')) return;
     const updated = await setBookingStatus(pending.reference, pending.nextStatus);
@@ -1978,6 +2042,7 @@ function OperatorPage() {
   }
 
   async function setBookingStatus(reference: string, nextStatus: string, tableCode?: string) {
+    if (blockOfflineMutation('change reservation status')) return false;
     setBusy(true);
     setFailedOperatorAction((current) => (current?.reference === reference && current.nextStatus === nextStatus && current.tableCode === tableCode ? null : current));
     markSyncSaving(tableCode ? `Saving ${reference} at table ${tableCode}.` : `Saving ${reference} as ${statusLabel(nextStatus)}.`);
@@ -2050,6 +2115,7 @@ function OperatorPage() {
   }
 
   async function updateServiceStage(reference: string, nextStage: ServiceStage) {
+    if (blockOfflineMutation('change service stage')) return false;
     setServiceBusy(true);
     markSyncSaving(`Saving ${reference} service stage as ${serviceStageLabel(nextStage)}.`);
     try {
@@ -2093,6 +2159,7 @@ function OperatorPage() {
   async function saveReservationDetail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedBooking) return;
+    if (blockOfflineMutation('edit reservation details')) return false;
     setDetailBusy(true);
     markSyncSaving(`Saving ${selectedBooking.reference} details from the iPad drawer.`);
     try {
@@ -2145,6 +2212,7 @@ function OperatorPage() {
   }
 
   async function resetDemo() {
+    if (blockOfflineMutation('reset demo data')) return;
     if (!window.confirm('Reset all synthetic demo reservations?')) return;
     setBusy(true);
     markSyncSaving('Resetting synthetic demo data.');
@@ -2199,6 +2267,7 @@ function OperatorPage() {
 
   async function runOperatorBookSearch(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
+    if (blockOfflineMutation('check availability')) return;
     const preservedTableSource = bookSource?.targetTableCode
       && bookSource.targetDate === bookDate
       && bookSource.targetTime === bookTime
@@ -2235,6 +2304,7 @@ function OperatorPage() {
   }
 
   async function bookOperatorSlot(slot: AvailabilitySlot, section: SeatingSection) {
+    if (blockOfflineMutation('hold a table')) return;
     const idempotencyKey = operatorHoldOperationKeyRef.current || makeIdempotencyKey('operator_hold');
     operatorHoldOperationKeyRef.current = idempotencyKey;
     const currentBookSource = bookSource;
@@ -2293,6 +2363,7 @@ function OperatorPage() {
   }
 
   async function confirmOperatorBookLock(lock: OperatorBookLock) {
+    if (blockOfflineMutation('confirm a reservation')) return;
     if (secondsUntil(lock.expiresAt) <= 0) {
       const message = `Reservation lock expired for ${lock.slot.displayTime}. Search again for fresh inventory.`;
       setOperatorBookLock(null);
@@ -2403,6 +2474,7 @@ function OperatorPage() {
   async function releaseActiveOperatorBookLock(reason: string, options: { refresh?: boolean } = {}) {
     const lock = operatorBookLock;
     if (!lock) return true;
+    if (blockOfflineMutation('release the reservation lock')) return false;
     if (secondsUntil(lock.expiresAt) <= 0) {
       setOperatorBookLock((current) => (current?.holdId === lock.holdId ? null : current));
       operatorHoldOperationKeyRef.current = null;
@@ -2445,6 +2517,7 @@ function OperatorPage() {
 
   async function saveShiftNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (blockOfflineMutation('save a shift note')) return;
     const note = shiftNoteDraft.trim();
     if (!note) {
       setStatus('Add a shift note before saving.');
@@ -2478,6 +2551,7 @@ function OperatorPage() {
 
   async function createWaitlistEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (blockOfflineMutation('add a waitlist party')) return;
     setWaitBusy(true);
     const message = `Adding ${waitPartySize}-top to the waitlist.`;
     setStatus(message);
@@ -2514,6 +2588,7 @@ function OperatorPage() {
   }
 
   async function updateWaitlistStatus(entry: WaitlistEntry, nextStatus: 'waiting' | 'notified' | 'cancelled') {
+    if (blockOfflineMutation('update the waitlist')) return;
     setWaitBusy(true);
     markSyncSaving(`Saving ${entry.guestLabel} as ${statusLabel(nextStatus)} on the waitlist.`);
     try {
@@ -2537,6 +2612,7 @@ function OperatorPage() {
   }
 
   async function updateNotifyStatus(entry: NotifyRequest, nextStatus: 'active' | 'notified' | 'booked' | 'cancelled') {
+    if (blockOfflineMutation('update Notify')) return;
     setNotifyBusy(true);
     markSyncSaving(`Saving ${entry.guestLabel} as ${statusLabel(nextStatus)} in Notify.`);
     try {
@@ -2571,6 +2647,7 @@ function OperatorPage() {
   }
 
   async function seatWaitlistAtTable(entry: WaitlistEntry, table: (typeof floorTables)[number]) {
+    if (blockOfflineMutation('seat a waitlist party')) return;
     if (!['waiting', 'notified'].includes(entry.status)) {
       setStatus(`${entry.guestLabel} is ${statusLabel(entry.status)} and cannot be seated.`);
       return;
@@ -4538,6 +4615,7 @@ function OperatorPage() {
 
   async function markTextThreadRead(targetKey: string, reference?: string) {
     if (!targetKey) return;
+    if (blockOfflineMutation('save the message read marker')) return;
     setReadTextTargetKeys((current) => (current.includes(targetKey) ? current : [...current, targetKey].slice(-24)));
     try {
       const result = await operatorAudit(token, {
@@ -4559,6 +4637,7 @@ function OperatorPage() {
   async function stageTextPreview(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     if (!textMessageTarget || !textDraft.trim() || textThreadBusy) return;
+    if (blockOfflineMutation('save a text preview')) return;
     const body = textDraft.trim();
     const createdAt = Date.now();
     setTextThreadBusy(true);
@@ -4610,6 +4689,7 @@ function OperatorPage() {
 
   async function stageGuestReplyPreview(label: string, body: string, triage: string) {
     if (!textMessageTarget || textThreadBusy) return;
+    if (blockOfflineMutation('save a guest reply preview')) return;
     const createdAt = Date.now();
     setTextThreadBusy(true);
     markSyncSaving(`Saving guest reply rehearsal for ${textMessageTarget.label}.`);
@@ -4664,6 +4744,7 @@ function OperatorPage() {
   async function saveGuestProfile(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     if (!activeGuestProfile) return;
+    if (blockOfflineMutation('save the guest profile')) return;
     setProfileBusy(true);
     markSyncSaving(`Saving ${profileNameDraft || activeGuestProfile.guestLabel}'s guest profile.`);
     try {
@@ -5081,6 +5162,7 @@ function OperatorPage() {
   }
 
   async function seatWaitlistAtCombination(entry: WaitlistEntry, combination: TableCombination) {
+    if (blockOfflineMutation('seat a waitlist party')) return;
     const state = combinationStatus(combination);
     if (state.blocked) {
       setStatus(`Table ${state.blocked.tableCode} is blocked from ${blockWindowLabel(state.blocked)}: ${state.blocked.reason}. Clear the block before combining.`);
@@ -5206,6 +5288,7 @@ function OperatorPage() {
   }
 
   async function blockTable(table: (typeof floorTables)[number]) {
+    if (blockOfflineMutation('block a table')) return;
     if (requireManagerApproval(`blocking table ${table.code}`)) return;
     const tableBooking = bookingsByTable.get(table.code);
     if (tableBooking) {
@@ -5249,6 +5332,7 @@ function OperatorPage() {
   }
 
   async function clearTableBlock(block: TableBlock) {
+    if (blockOfflineMutation('clear a table block')) return;
     if (requireManagerApproval(`clearing the block on table ${block.tableCode}`)) return;
     setBlockBusy(true);
     markSyncSaving(`Clearing block on table ${block.tableCode}.`);
@@ -5272,6 +5356,7 @@ function OperatorPage() {
 
   async function savePacingRule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (blockOfflineMutation('save a pacing cap')) return;
     if (requireManagerApproval(`saving a pacing cap for ${slotLabelForTime(pacingSlotTime)}`)) return;
     setPacingBusy(true);
     markSyncSaving(`Saving pacing cap for ${slotLabelForTime(pacingSlotTime)}.`);
@@ -5298,6 +5383,7 @@ function OperatorPage() {
   }
 
   async function clearPacingRule(rule: PacingRule) {
+    if (blockOfflineMutation('clear a pacing cap')) return;
     if (requireManagerApproval(`clearing the pacing cap for ${slotLabelForTime(rule.slotTime)}`)) return;
     setPacingBusy(true);
     markSyncSaving(`Clearing pacing cap for ${slotLabelForTime(rule.slotTime)}.`);
