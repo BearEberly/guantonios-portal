@@ -4,6 +4,7 @@ DEMO_API_SECRET=replace_with_generated_demo_api_secret
 DEMO_OPERATOR_TOKEN=replace_with_generated_operator_passcode_or_token
 DEMO_MANAGER_TOKEN=replace_with_a_separate_manager_approval_token
 DEMO_MANAGER_ID=marco
+DEMO_MANAGER_GRANTS_REQUIRED=true
 DEMO_MODE=true
 # Inbound-only AI SMS demo. Keep disabled until carrier approval and a tester
 # explicitly agrees. No reminders or background sends are enabled by these keys.
