@@ -10908,6 +10908,15 @@ button.danger,
   overflow: hidden;
 }
 
+/* Keep the operator availability surface as one dense service list. The
+   selected slot, seating pills, cap note, and action remain on one row so a
+   host can scan the dinner without dashboard-style card hopping. */
+@media (min-width: 901px) {
+  .availability-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Keep the final density overrides from reopening the desktop workbench on
    narrow iPad portrait and phone viewports. */
 @media (max-width: 900px) {
