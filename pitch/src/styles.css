@@ -10907,3 +10907,11 @@ button.danger,
   max-height: 150px;
   overflow: hidden;
 }
+
+/* Keep the final density overrides from reopening the desktop workbench on
+   narrow iPad portrait and phone viewports. */
+@media (max-width: 900px) {
+  .resyos-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
