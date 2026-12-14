@@ -44,34 +44,53 @@ function isSupabaseDeadlock(data) {
   return code === '40P01' || message.includes('deadlock detected') || message.includes('deadlock');
 }
 
+const SUPABASE_RPC_ATTEMPT_TIMEOUT_MS = 3500;
+const SUPABASE_RPC_DEADLINE_MS = 12000;
+
 export async function callSupabaseRpc(env, rpcName, body) {
   if (!envReady(env)) return { ok: false, error: 'demo_environment_missing' };
   let lastData = null;
   let lastStatusOk = false;
+  const deadline = Date.now() + SUPABASE_RPC_DEADLINE_MS;
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${rpcName}`, {
-      method: 'POST',
-      headers: {
-        apikey: env.SUPABASE_ANON_KEY,
-        authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
-        'content-type': 'application/json',
-        accept: 'application/json'
-      },
-      body: JSON.stringify(body)
-    });
-    const text = await response.text();
-    let data;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), Math.min(SUPABASE_RPC_ATTEMPT_TIMEOUT_MS, remaining));
+    let response = null;
+    let data = null;
     try {
-      data = text ? JSON.parse(text) : {};
-    } catch {
-      data = { ok: false, error: 'bad_supabase_response' };
+      response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${rpcName}`, {
+        method: 'POST',
+        headers: {
+          apikey: env.SUPABASE_ANON_KEY,
+          authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
+          'content-type': 'application/json',
+          accept: 'application/json'
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal
+      });
+      const text = await response.text();
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = { ok: false, error: 'bad_supabase_response' };
+      }
+    } catch (error) {
+      const timedOut = error?.name === 'AbortError' || controller.signal.aborted;
+      data = { ok: false, error: timedOut ? 'supabase_rpc_timeout' : 'supabase_rpc_failed' };
+      response = null;
+    } finally {
+      clearTimeout(timeout);
     }
     lastData = data;
-    lastStatusOk = response.ok;
-    if (response.ok && !isSupabaseDeadlock(data)) return data;
-    if (!response.ok && !isSupabaseDeadlock(data)) return { ok: false, error: data.message || data.error || 'supabase_rpc_failed' };
-    if (attempt < 3) await sleep(120 * (attempt + 1));
+    lastStatusOk = Boolean(response?.ok);
+    if (response?.ok && !isSupabaseDeadlock(data)) return data;
+    if (response && !response.ok && !isSupabaseDeadlock(data)) return { ok: false, error: data.message || data.error || 'supabase_rpc_failed' };
+    if (attempt < 3 && Date.now() < deadline) await sleep(Math.min(120 * (attempt + 1), Math.max(0, deadline - Date.now())));
   }
+  if (lastData?.error === 'supabase_rpc_timeout') return { ok: false, error: 'supabase_rpc_timeout' };
   if (!lastStatusOk) return { ok: false, error: lastData?.message || lastData?.error || 'supabase_rpc_failed' };
   return lastData || { ok: false, error: 'supabase_rpc_failed' };
 }
@@ -193,7 +212,7 @@ export async function handleOperatorStatus(request, env) {
 
 function mapStatus(error) {
   if (error === 'unauthorized' || error === 'operator_unauthorized' || error === 'not_found_or_unauthorized') return 401;
-  if (error === 'demo_environment_missing') return 503;
+  if (['demo_environment_missing', 'supabase_rpc_timeout', 'supabase_rpc_failed'].includes(error)) return 503;
   if (['slot_unavailable', 'idempotency_key_reused', 'hold_expired_or_unauthorized', 'hold_expired_or_released', 'hold_already_consumed', 'table_unavailable', 'table_size_mismatch', 'table_required', 'section_mismatch', 'guest_profile_not_found', 'table_block_conflict', 'table_block_not_found', 'invalid_table_block_time', 'invalid_pacing_rule_time', 'pacing_rule_not_found', 'invalid_service_stage', 'service_stage_unavailable', 'invalid_notify_request', 'invalid_notify_status', 'notify_request_not_found', 'invalid_operator_edit', 'operator_edit_unavailable'].includes(error)) return 409;
   return 400;
 }

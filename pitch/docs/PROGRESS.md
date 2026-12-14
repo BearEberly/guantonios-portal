@@ -644,4 +644,8 @@ The follow-up responsive check found that a late desktop density rule reopened t
 
 The responsive correction was deployed in GitHub Actions run 49331701608 as release `384d184dea54332f1a6db6958211cb2d8333ee22`. Live production responsive checks passed at both iPad sizes. The protected synthetic dataset was reset after the check and verified at zero bookings, holds, and notification previews. The live health endpoint reports backend ready, SMS disabled, and manager approval unconfigured.
 
+Release hygiene was tightened afterward: runtime and development dependencies are separated in `package.json` and the lockfile, the deployment workflow now runs `typecheck` and the zero-vulnerability `audit:runtime` gate, and the full audit result is documented as limited to pinned development tooling advisories. `npm ci`, `npm run typecheck`, `npm run audit:runtime`, `npm test` with 57 passing tests, and `npm run build` all pass locally.
+
+Supabase edge calls now have a 3.5 second per-attempt timeout and a 12 second overall deadline. Deadlocks and transient transport failures remain bounded retries; an exhausted timeout returns a 503-class `supabase_rpc_timeout` result instead of leaving a worker request hanging. A regression test covers the stalled-fetch path.
+
 SMS keeps bare `CANCEL` reserved for carrier opt-out. `CANCEL RESERVATION` and `CANCEL BOOKING` now enter the deterministic linked-booking cancellation flow and still require `CONFIRM CANCEL`. Unit coverage is 54 tests across four files. `npm run typecheck`, `npm test`, and `npm run build` pass locally. The local worker compiles with Wrangler after removing test-only declaration files from the Functions tree. Browser checks used regular Playwright because the Browser plugin was unavailable.

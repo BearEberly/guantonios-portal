@@ -1,5 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { searchAvailability, createHold, confirmReservation, releaseHold, operatorList, operatorAudit, authorizeManager } from '../src/api';
+// @ts-expect-error Cloudflare Pages Function modules are JavaScript runtime entry points.
+import { callSupabaseRpc } from '../functions/api/demo/_shared.js';
 
 describe('client API wrapper', () => {
   beforeEach(() => {
@@ -146,5 +148,20 @@ describe('client API wrapper', () => {
         message: 'waitlist_down'
       }
     ]);
+  });
+
+  it('bounds a stalled Supabase RPC and returns a retryable timeout', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn((_url: string | URL | Request, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+    })));
+    const pending = callSupabaseRpc({
+      SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_ANON_KEY: 'anon',
+      DEMO_API_SECRET: 'secret'
+    }, 'reservation_demo_search', { payload: {} });
+    await vi.advanceTimersByTimeAsync(12_000);
+    await expect(pending).resolves.toMatchObject({ ok: false, error: 'supabase_rpc_timeout' });
+    vi.useRealTimers();
   });
 });

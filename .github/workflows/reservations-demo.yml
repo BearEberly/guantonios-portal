@@ -50,6 +50,12 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Runtime dependency audit
+        run: npm run audit:runtime
+
       - name: Build
         run: npm run build
 
