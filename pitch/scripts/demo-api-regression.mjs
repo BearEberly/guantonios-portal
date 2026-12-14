@@ -45,6 +45,24 @@ async function postUntil(path, body, token, predicate, label, managerToken) {
   assert(false, label, result);
 }
 
+function managerOperationFor(path, body) {
+  if (path === '/api/demo/operator/status' && ['cancelled', 'no_show'].includes(body?.status)) return 'operator_status';
+  if (path === '/api/demo/operator/floor' && ['block', 'clear'].includes(body?.op)) return 'operator_floor';
+  if (path === '/api/demo/operator/pacing' && ['set', 'clear'].includes(body?.op)) return 'operator_pacing';
+  return null;
+}
+
+async function postWithManagerGrant(path, body) {
+  const operation = managerOperationFor(path, body);
+  assert(operation && body?.actor, `manager grant scope missing for ${path}`, body);
+  const approval = await post('/api/demo/operator/authorize-manager', {
+    actor: body.actor,
+    scope: { operation, payload: body }
+  }, operatorToken, managerApprovalToken);
+  assert(approval.status === 200 && approval.data.ok && approval.data.grant?.grantId, `manager grant issuance failed for ${path}`, approval);
+  return post(path, { ...body, managerApprovalGrant: approval.data.grant }, operatorToken, managerApprovalToken);
+}
+
 function assert(condition, message, details) {
   if (!condition) {
     const error = new Error(message);
@@ -66,7 +84,8 @@ async function findOpenDate(partySize = 2, section = 'indoor', time = '19:30') {
   for (let i = 0; i < 14; i += 1) {
     const date = laDate(i);
     const result = await post('/api/demo/search', { date, time, partySize, section });
-    if (result.data.available) return { date, result };
+    const slot = (result.data.slots || []).find(item => item.date === date && item.time === time && item.exact);
+    if (result.data.available && slot) return { date, result, slot };
   }
   throw new Error(`No open demo date found for ${partySize} ${section} ${time}`);
 }
@@ -114,14 +133,14 @@ assert(reset.status === 200 && reset.data.ok, 'operator reset failed', reset);
 evidence.push(['reset', reset.status, reset.data.ok]);
 
 const open = await findOpenDate(2, 'indoor', '19:30');
-const slot = open.result.data.slots[0];
+const slot = open.slot;
 evidence.push(['search', open.result.status, open.result.data.slots.length, open.date]);
 
 const wrongPacing = await post('/api/demo/operator/pacing', { op: 'list' }, 'wrong-token');
 assert(wrongPacing.status === 401 && wrongPacing.data.error === 'operator_unauthorized', 'wrong token should reject pacing list', wrongPacing);
 const pacingDenied = await post('/api/demo/operator/pacing', { op: 'set', date: slot.date, time: slot.time, maxCovers: 1, reason: 'API regression pacing.' }, operatorToken);
 assert(pacingDenied.status === 403 && pacingDenied.data.error === 'manager_approval_required', 'pacing set should require manager approval', pacingDenied);
-const pacingSet = await post('/api/demo/operator/pacing', { op: 'set', date: slot.date, time: slot.time, maxCovers: 1, reason: 'API regression pacing.', actor: regressionActor }, operatorToken, managerApprovalToken);
+const pacingSet = await postWithManagerGrant('/api/demo/operator/pacing', { op: 'set', date: slot.date, time: slot.time, maxCovers: 1, reason: 'API regression pacing.', actor: regressionActor });
 assert(pacingSet.status === 200 && pacingSet.data.ok && pacingSet.data.pacingRule?.id && pacingSet.data.pacingRule?.maxCovers === 1, 'pacing set failed', pacingSet);
 const pacingList = await post('/api/demo/operator/pacing', { op: 'list' }, operatorToken);
 assert(pacingList.status === 200 && pacingList.data.pacingRules.some(r => r.id === pacingSet.data.pacingRule.id), 'pacing list missing active rule', pacingList);
@@ -138,13 +157,13 @@ assert(notifyStatus.status === 200 && notifyStatus.data.notifyRequest?.status ==
 evidence.push(['operator_notify', notifyCreate.status, notifyStatus.data.notifyRequest.status, notifyList.data.notifyRequests.length]);
 const pacingClearDenied = await post('/api/demo/operator/pacing', { op: 'clear', ruleId: pacingSet.data.pacingRule.id }, operatorToken);
 assert(pacingClearDenied.status === 403 && pacingClearDenied.data.error === 'manager_approval_required', 'pacing clear should require manager approval', pacingClearDenied);
-const pacingClear = await postUntil('/api/demo/operator/pacing', { op: 'clear', ruleId: pacingSet.data.pacingRule.id, actor: regressionActor }, operatorToken, result => result.status === 200 && result.data.ok && result.data.pacingRule?.status === 'cleared', 'pacing clear failed', managerApprovalToken);
+const pacingClear = await postWithManagerGrant('/api/demo/operator/pacing', { op: 'clear', ruleId: pacingSet.data.pacingRule.id, actor: regressionActor });
 const restoredSearch = await post('/api/demo/search', { date: slot.date, time: slot.time, partySize: 2, section: 'indoor' });
 assert((restoredSearch.data.slots || []).some(s => s.date === slot.date && s.time === slot.time && s.exact), 'cleared pacing should restore exact availability', restoredSearch);
 evidence.push(['operator_pacing', pacingSet.status, pacingClear.status, pacingList.data.pacingRules.length]);
 
 const releaseOpen = await findOpenDate(6, 'indoor', '17:00');
-const releaseSlot = releaseOpen.result.data.slots[0];
+const releaseSlot = releaseOpen.slot;
 const releasableHold = await post('/api/demo/hold', { date: releaseSlot.date, time: releaseSlot.time, partySize: 6, section: 'indoor', targetTableCode: '42', idempotencyKey: `release_hold_${Date.now()}` });
 assert(releasableHold.status === 200 && releasableHold.data.ok && releasableHold.data.holdToken, 'release hold setup failed', releasableHold);
 const blockedHold = await post('/api/demo/hold', { date: releaseSlot.date, time: releaseSlot.time, partySize: 6, section: 'indoor', targetTableCode: '42', idempotencyKey: `blocked_release_hold_${Date.now()}` });
@@ -179,9 +198,10 @@ assert(holdRetry.status === 200 && holdRetry.data.recovered && holdRetry.data.ho
 evidence.push(['hold_retry', holdRetry.status, holdRetry.data.recovered]);
 
 const confirmKey = `confirm_reg_${Date.now()}`;
-const confirm = await post('/api/demo/confirm', { holdId: hold.data.holdId, holdToken: hold.data.holdToken, idempotencyKey: confirmKey, firstName: 'Demo', lastName: 'Guest', email: 'demo@example.invalid', mobile: '(209) 555-0199' });
+const confirmPayload = { holdId: hold.data.holdId, holdToken: hold.data.holdToken, idempotencyKey: confirmKey, firstName: 'Demo', lastName: 'Guest', email: 'demo@example.invalid', mobile: '(209) 555-0199' };
+const confirm = await post('/api/demo/confirm', confirmPayload);
 assert(confirm.status === 200 && confirm.data.ok && confirm.data.reference && confirm.data.manageToken, 'confirm failed', confirm);
-const confirmRetry = await post('/api/demo/confirm', { holdId: hold.data.holdId, holdToken: hold.data.holdToken, idempotencyKey: confirmKey });
+const confirmRetry = await post('/api/demo/confirm', confirmPayload);
 assert(confirmRetry.status === 200 && confirmRetry.data.recovered && confirmRetry.data.reference === confirm.data.reference, 'confirm retry failed', confirmRetry);
 evidence.push(['confirm_retry', confirmRetry.status, confirmRetry.data.reference]);
 
@@ -206,11 +226,11 @@ assert(assignedBooking?.serviceStage === 'fired' && assignedBooking?.turnRisk, '
 const staffStatusAudits = (assignedList.data.auditEvents || []).filter(event => {
   const detail = event.detail || {};
   const staffName = detail.staffName || detail.actorName;
-  return event.bookingReference === confirm.data.reference && event.action === 'operator_status' && staffName === 'Marco';
+  return event.bookingReference === confirm.data.reference && event.action === 'operator_status' && staffName === 'Mia';
 });
 const staffAudit = staffStatusAudits[0];
 const staffAuditRole = staffAudit?.detail?.staffRole || staffAudit?.detail?.actorRole;
-assert(staffAudit?.actor?.includes('Marco') && staffAuditRole === 'Floor manager', 'operator list missing staff audit event', assignedList);
+assert(staffAudit?.actor?.includes('Mia') && staffAuditRole === 'Lead host', 'operator list missing staff audit event', assignedList);
 assert(staffStatusAudits.length === 1, 'operator status audit should be written once by the mutation RPC', assignedList);
 evidence.push(['operator_assign_table', assignTable.status, assignedBooking.tableCode, assignedBooking.status]);
 evidence.push(['operator_service_stage', serviceStage.status, assignedBooking.serviceStage, assignedBooking.turnRisk]);
@@ -289,14 +309,14 @@ evidence.push(['cancel', cancel.status, cancel.data.reservation.status]);
 const operatorCancelReservation = await createConfirmedReservation({ partySize: 2, section: 'outdoor', time: '18:00', firstName: 'API', lastName: 'OperatorCancel', mobile: '(209) 555-0156' });
 const operatorCancelDenied = await post('/api/demo/operator/status', { reference: operatorCancelReservation.confirm.data.reference, status: 'cancelled' }, operatorToken);
 assert(operatorCancelDenied.status === 403 && operatorCancelDenied.data.error === 'manager_approval_required', 'operator cancellation should require manager approval', operatorCancelDenied);
-const operatorCancel = await post('/api/demo/operator/status', { reference: operatorCancelReservation.confirm.data.reference, status: 'cancelled', actor: regressionActor }, operatorToken, managerApprovalToken);
+const operatorCancel = await postWithManagerGrant('/api/demo/operator/status', { reference: operatorCancelReservation.confirm.data.reference, status: 'cancelled', actor: regressionActor });
 assert(operatorCancel.status === 200 && operatorCancel.data.status === 'cancelled', 'operator cancellation failed with manager approval', operatorCancel);
 evidence.push(['operator_cancel_status', operatorCancel.status, operatorCancel.data.status]);
 
 const noShowReservation = await createConfirmedReservation({ partySize: 2, section: 'outdoor', time: '19:30', firstName: 'API', lastName: 'NoShow', mobile: '(209) 555-0155' });
 const noShowDenied = await post('/api/demo/operator/status', { reference: noShowReservation.confirm.data.reference, status: 'no_show' }, operatorToken);
 assert(noShowDenied.status === 403 && noShowDenied.data.error === 'manager_approval_required', 'operator no-show should require manager approval', noShowDenied);
-const noShowStatus = await post('/api/demo/operator/status', { reference: noShowReservation.confirm.data.reference, status: 'no_show', actor: regressionActor }, operatorToken, managerApprovalToken);
+const noShowStatus = await postWithManagerGrant('/api/demo/operator/status', { reference: noShowReservation.confirm.data.reference, status: 'no_show', actor: regressionActor });
 assert(noShowStatus.status === 200 && noShowStatus.data.status === 'no_show', 'operator no-show status failed', noShowStatus);
 evidence.push(['operator_no_show_status', noShowStatus.status, noShowStatus.data.status]);
 
@@ -307,7 +327,7 @@ evidence.push(['operator_list', opList.status, opList.data.bookings.length]);
 
 const blockDenied = await post('/api/demo/operator/floor', { op: 'block', tableCode: 'P1', date: open.date, startTime: '19:30', endTime: '20:00', reason: 'API regression block.' }, operatorToken);
 assert(blockDenied.status === 403 && blockDenied.data.error === 'manager_approval_required', 'table block should require manager approval', blockDenied);
-const block = await post('/api/demo/operator/floor', { op: 'block', tableCode: 'P1', date: open.date, startTime: '19:30', endTime: '20:00', reason: 'API regression block.', actor: regressionActor }, operatorToken, managerApprovalToken);
+const block = await postWithManagerGrant('/api/demo/operator/floor', { op: 'block', tableCode: 'P1', date: open.date, startTime: '19:30', endTime: '20:00', reason: 'API regression block.', actor: regressionActor });
 assert(block.status === 200 && block.data.ok && block.data.tableBlock?.tableCode === 'P1', 'table block failed', block);
 const blockList = await post('/api/demo/operator/floor', { op: 'list' }, operatorToken);
 assert(blockList.status === 200 && blockList.data.tableBlocks.some(b => b.tableCode === 'P1' && b.reason === 'API regression block.'), 'table block list missing block', blockList);
@@ -322,7 +342,7 @@ const blockedSeat = await post('/api/demo/operator/waitlist', { op: 'seat', wait
 assert(blockedSeat.status === 409 && blockedSeat.data.error === 'table_unavailable', 'blocked table should reject waitlist seating', blockedSeat);
 const clearBlockDenied = await post('/api/demo/operator/floor', { op: 'clear', blockId: block.data.tableBlock.id }, operatorToken);
 assert(clearBlockDenied.status === 403 && clearBlockDenied.data.error === 'manager_approval_required', 'clear table block should require manager approval', clearBlockDenied);
-const clearBlock = await post('/api/demo/operator/floor', { op: 'clear', blockId: block.data.tableBlock.id, actor: regressionActor }, operatorToken, managerApprovalToken);
+const clearBlock = await postWithManagerGrant('/api/demo/operator/floor', { op: 'clear', blockId: block.data.tableBlock.id, actor: regressionActor });
 assert(clearBlock.status === 200 && clearBlock.data.ok, 'clear table block failed', clearBlock);
 const waitSeat = await post('/api/demo/operator/waitlist', { op: 'seat', waitlistId: waitCreate.data.waitlistId, tableCode: 'P1' }, operatorToken);
 assert(waitSeat.status === 200 && waitSeat.data.ok && waitSeat.data.reference && waitSeat.data.tableCode === 'P1', 'waitlist seat failed after clearing block', waitSeat);
@@ -342,14 +362,14 @@ assert(comboBooking?.tableCode === 'P3+P4' && comboBooking?.tableCodes?.includes
 evidence.push(['operator_table_combination', comboSeat.status, comboBooking.tableCode, comboBooking.tableCodes.join('+')]);
 
 const raceOpen = await findOpenDate(6, 'indoor', '17:00');
-const raceSlot = raceOpen.result.data.slots[0];
+const raceSlot = raceOpen.slot;
 const raceResults = await Promise.all(Array.from({ length: 5 }, (_, i) => post('/api/demo/hold', { date: raceSlot.date, time: raceSlot.time, partySize: 6, section: 'indoor', idempotencyKey: `race_${Date.now()}_${i}` })));
 const raceSuccesses = raceResults.filter(r => r.status === 200 && r.data.ok).length;
 assert(raceSuccesses === 1, 'concurrent last-table race should allow exactly one hold', raceResults.map(r => ({ status: r.status, data: r.data })));
 evidence.push(['concurrency_last_table', raceSuccesses, raceResults.length]);
 
 const wrongOpen = await findOpenDate(1, 'indoor', '17:00');
-const wrongSlot = wrongOpen.result.data.slots.find(s => s.date === wrongOpen.date && s.time === '17:00') || wrongOpen.result.data.slots[0];
+const wrongSlot = wrongOpen.slot;
 const wrongHold = await post('/api/demo/hold', { date: wrongSlot.date, time: wrongSlot.time, partySize: 1, section: 'indoor', idempotencyKey: `hold_wrong_${Date.now()}` });
 assert(wrongHold.status === 200 && wrongHold.data.ok && wrongHold.data.holdToken, 'wrong-token hold setup failed', wrongHold);
 const wrongConfirm = await postWithTransientRetry('/api/demo/confirm', { holdId: wrongHold.data.holdId, holdToken: 'wrong-token', idempotencyKey: `confirm_wrong_${Date.now()}` });

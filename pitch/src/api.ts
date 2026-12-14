@@ -13,6 +13,17 @@ export type OperatorActorPayload = {
   managerApproverRole?: string;
 };
 
+export type ManagerApprovalGrant = {
+  grantId: string;
+  operation: string;
+  expiresAt?: string;
+};
+
+export type ManagerApprovalScope = {
+  operation: string;
+  payload: Record<string, unknown>;
+};
+
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
 async function parseJson<T>(response: Response): Promise<T> {
@@ -43,8 +54,8 @@ async function request<T>(path: string, body?: unknown, operatorToken?: string, 
   return data;
 }
 
-export function authorizeManager(token: string, actor: OperatorActorPayload, managerApprovalToken: string) {
-  return request<{ ok: boolean; error?: string }>('/api/demo/operator/authorize-manager', { actor }, token, managerApprovalToken);
+export function authorizeManager(token: string, actor: OperatorActorPayload, managerApprovalToken: string, scope?: ManagerApprovalScope) {
+  return request<{ ok: boolean; managerApproved?: boolean; grant?: ManagerApprovalGrant; error?: string }>('/api/demo/operator/authorize-manager', { actor, ...(scope ? { scope } : {}) }, token, managerApprovalToken);
 }
 
 export function searchAvailability(criteria: { date: string; time: string; partySize: number; section?: string }) {
@@ -163,8 +174,8 @@ export async function operatorList(token: string) {
   };
 }
 
-export function operatorStatus(token: string, reference: string, status: string, tableCode?: string, actor?: OperatorActorPayload, managerApprovalToken?: string) {
-  return request<{ ok: boolean; reference: string; status: string; tableCode?: string; error?: string }>('/api/demo/operator/status', { reference, status, ...(tableCode ? { tableCode } : {}), ...(actor ? { actor } : {}) }, token, managerApprovalToken);
+export function operatorStatus(token: string, reference: string, status: string, tableCode?: string, actor?: OperatorActorPayload, managerApprovalToken?: string, managerApprovalGrant?: ManagerApprovalGrant) {
+  return request<{ ok: boolean; reference: string; status: string; tableCode?: string; error?: string }>('/api/demo/operator/status', { reference, status, ...(tableCode ? { tableCode } : {}), ...(actor ? { actor } : {}), ...(managerApprovalGrant ? { managerApprovalGrant } : {}) }, token, managerApprovalToken);
 }
 
 export function operatorAudit(token: string, input: { operation: string; reference?: string; serviceDate?: string; note?: string; targetKey?: string; label?: string; body?: string; side?: 'operator' | 'guest' | 'system'; triage?: string; actor?: OperatorActorPayload }) {
@@ -191,9 +202,10 @@ export function operatorFloor(token: string, input:
   | { op: 'list' }
   | { op: 'block'; tableCode: string; date: string; startTime?: string; endTime?: string; reason?: string; actor?: OperatorActorPayload }
   | { op: 'clear'; blockId: string; actor?: OperatorActorPayload },
-  managerApprovalToken?: string
+  managerApprovalToken?: string,
+  managerApprovalGrant?: ManagerApprovalGrant
 ) {
-  return request<{ ok: boolean; tableBlock?: TableBlock; tableBlocks?: TableBlock[]; tableCombinations?: TableCombination[]; error?: string }>('/api/demo/operator/floor', input, token, managerApprovalToken);
+  return request<{ ok: boolean; tableBlock?: TableBlock; tableBlocks?: TableBlock[]; tableCombinations?: TableCombination[]; error?: string }>('/api/demo/operator/floor', { ...input, ...(managerApprovalGrant ? { managerApprovalGrant } : {}) }, token, managerApprovalToken);
 }
 
 
@@ -201,9 +213,10 @@ export function operatorPacing(token: string, input:
   | { op: 'list' }
   | { op: 'set'; date: string; time: string; maxCovers: number; reason?: string; actor?: OperatorActorPayload }
   | { op: 'clear'; ruleId: string; actor?: OperatorActorPayload },
-  managerApprovalToken?: string
+  managerApprovalToken?: string,
+  managerApprovalGrant?: ManagerApprovalGrant
 ) {
-  return request<{ ok: boolean; pacingRule?: PacingRule; pacingRules?: PacingRule[]; error?: string }>('/api/demo/operator/pacing', input, token, managerApprovalToken);
+  return request<{ ok: boolean; pacingRule?: PacingRule; pacingRules?: PacingRule[]; error?: string }>('/api/demo/operator/pacing', { ...input, ...(managerApprovalGrant ? { managerApprovalGrant } : {}) }, token, managerApprovalToken);
 }
 
 

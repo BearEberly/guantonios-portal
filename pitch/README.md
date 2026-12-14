@@ -33,6 +33,7 @@ Required local keys:
 - `DEMO_OPERATOR_TOKEN`
 - `DEMO_MANAGER_TOKEN` (a separate manager credential; never reuse the operator token)
 - `DEMO_MANAGER_ID` (the server-configured approving staff ID, `marco` in the synthetic roster)
+- `DEMO_MANAGER_GRANTS_REQUIRED=true` (requires a short-lived, operation-specific, single-use approval grant for sensitive mutations)
 - `DEMO_MODE=true`
 
 Then run:
@@ -59,6 +60,8 @@ The deploy workflow runs the type check and `audit:runtime` gate before the buil
 
 The API regression covers reset, availability search, Notify creation and operator update, timed table block creation and blocked-table seating rejection, hold release, hold retry, confirm retry, wrong-token rejection, view, protected operator reservation detail edit, protected operator table assignment, change, cancel, no-show, operator list, one-table concurrency, and direct private schema isolation. The Playwright suite covers desktop, iPad sized, and phone sized booking and operator flows, plus automated accessibility smoke checks.
 
+Manager-gated cancellation, no-show, table-block, and pacing mutations now use two layers: the iPad session must pass the separate manager credential and distinct approver check, then each sensitive request obtains a 60-second Supabase-backed grant bound to the exact operation, actor, approver, and canonical request payload. The grant is consumed atomically once by the protected mutation endpoint. A replay, changed payload, wrong operation, expired grant, or failed grant lookup is rejected. Keep the grant flag enabled for production and install a real `DEMO_MANAGER_TOKEN` only after the restaurant chooses its manager credential and roster IDs.
+
 When the browser reports an offline state, public booking, Manage, and operator write actions are paused before sending a request. The operator keeps the last verified in-memory view visible, labels synchronization as unavailable, and does not queue commands for later replay. Reconnect before checking availability, holding inventory, confirming, changing, cancelling, seating, editing guests or messages, updating waitlist or Notify state, changing table blocks or pacing, saving shift notes, or resetting synthetic data.
 
 ## Resetting demo data
@@ -70,6 +73,7 @@ The current build also requires these additive Supabase migrations before the wo
 1. `supabase/migrations/20261213090000_read_only_search_health.sql` adds non-mutating readiness and availability RPCs.
 2. `supabase/migrations/20261213100000_safe_booking_operation_envelope.sql` adds request-digest-bound hold and confirm replay protection.
 3. `supabase/migrations/20261213110000_safe_hold_replay_guard.sql` prevents a released or expired hold from being returned by an idempotent retry while preserving confirm replay results.
+4. `supabase/migrations/20261214093000_manager_operation_grants.sql` adds the private, RLS-protected, single-use manager grant table and create/consume RPCs used by sensitive operator mutations.
 
 The Functions intentionally return HTTP 503 until the readiness RPC exists. Do not restore the old meta or search fallback, because those paths can run demo seed or hold-expiry writes during a read.
 

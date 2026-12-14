@@ -1,4 +1,4 @@
-import { json, callReadinessRpc } from './_shared.js';
+import { json, callReadinessRpc, managerApprovalGrantsEnabled } from './_shared.js';
 import { readiness, rpc } from './sms/_transport.js';
 
 export const onRequestGet = async ({ env }) => {
@@ -13,6 +13,7 @@ export const onRequestGet = async ({ env }) => {
     smsEnabled: sms.enabled && smsDatabaseReady,
     smsDatabaseReady,
     managerApprovalConfigured: Boolean(env.DEMO_MANAGER_TOKEN && env.DEMO_MANAGER_ID),
+    managerApprovalGrantsRequired: managerApprovalGrantsEnabled(env),
     targetHost: 'res.beareberly.com',
     release: env.CF_PAGES_COMMIT_SHA || 'local',
     backend: meta.ok ? 'ready' : meta.error

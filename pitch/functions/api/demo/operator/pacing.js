@@ -1,4 +1,4 @@
-import { callOperatorPacingRpc, checkOrigin, json, managerApprovalError, operatorAllowed, readJson, requirePost } from '../_shared.js';
+import { callOperatorPacingRpc, checkOrigin, json, managerApprovalErrorAsync, operatorAllowed, readJson, requirePost } from '../_shared.js';
 
 export const onRequestPost = async ({ request, env }) => {
   const methodError = requirePost(request);
@@ -9,7 +9,7 @@ export const onRequestPost = async ({ request, env }) => {
   const body = await readJson(request);
   if (!body || typeof body !== 'object') return json({ ok: false, error: 'invalid_json' }, 400);
   if (['set', 'clear'].includes(body.op)) {
-    const approvalError = managerApprovalError(request, env, body);
+    const approvalError = await managerApprovalErrorAsync(request, env, body);
     if (approvalError) return approvalError;
   }
   const result = await callOperatorPacingRpc(env, { ...body, operator: true });

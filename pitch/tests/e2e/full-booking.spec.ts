@@ -190,6 +190,14 @@ async function chooseOperatorServiceDate(page: Page, date: string) {
   await expect(field).toHaveValue(date);
 }
 
+function managerOperationFor(path: string, data: unknown) {
+  const body = data as { op?: string; status?: string } | null;
+  if (path === '/api/demo/operator/status' && ['cancelled', 'no_show'].includes(body?.status || '')) return 'operator_status';
+  if (path === '/api/demo/operator/floor' && ['block', 'clear'].includes(body?.op || '')) return 'operator_floor';
+  if (path === '/api/demo/operator/pacing' && ['set', 'clear'].includes(body?.op || '')) return 'operator_pacing';
+  return null;
+}
+
 async function unlockManagerApproval(page: Page) {
   test.skip(!managerApprovalToken, 'DEMO_MANAGER_TOKEN is required for manager approval coverage');
   const approval = page.getByLabel('Manager approval', { exact: true });
@@ -302,12 +310,27 @@ async function apiPost<T = any>(request: APIRequestContext, path: string, data: 
   let lastError = '';
   const retryableErrors = ['demo_backend_error', 'demo_reset_error', 'deadlock', 'timeout', 'not_found'];
   for (let attempt = 0; attempt < 10; attempt += 1) {
+    let requestData = data;
+    const managerOperation = managerToken ? managerOperationFor(path, data) : null;
+    if (managerOperation && data && typeof data === 'object' && 'actor' in data) {
+      const scopePayload = data as Record<string, unknown>;
+      const approval = await request.post('/api/demo/operator/authorize-manager', {
+        headers: {
+          ...(token ? { 'x-demo-operator-token': token } : {}),
+          'x-demo-manager-approval-token': managerToken!
+        },
+        data: { actor: scopePayload.actor, scope: { operation: managerOperation, payload: scopePayload } }
+      });
+      const approvalBody = await approval.json().catch(() => null) as { ok?: boolean; grant?: { grantId: string; operation: string }; error?: string } | null;
+      expect(approval.ok() && approvalBody?.ok && approvalBody.grant?.grantId, `manager grant issuance failed for ${path}: ${approvalBody?.error || approval.status()}`).toBeTruthy();
+      requestData = { ...scopePayload, managerApprovalGrant: approvalBody!.grant };
+    }
     const response = await request.post(path, {
       headers: {
         ...(token ? { 'x-demo-operator-token': token } : {}),
         ...(managerToken ? { 'x-demo-manager-approval-token': managerToken } : {})
       },
-      data
+      data: requestData
     });
     const body = await response.json().catch(() => null) as T & { ok?: boolean; error?: string } | null;
     lastStatus = response.status();

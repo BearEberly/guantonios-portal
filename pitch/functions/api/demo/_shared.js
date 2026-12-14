@@ -162,6 +162,60 @@ export function operatorAllowed(request, env) {
   return Boolean(env.DEMO_OPERATOR_TOKEN && token && token === env.DEMO_OPERATOR_TOKEN);
 }
 
+function canonicalManagerValue(value) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (Array.isArray(value)) return value.map(canonicalManagerValue);
+  if (value && typeof value === 'object') {
+    return Object.keys(value)
+      .filter((key) => key !== 'managerApprovalGrant')
+      .sort()
+      .reduce((result, key) => {
+        result[key] = canonicalManagerValue(value[key]);
+        return result;
+      }, {});
+  }
+  return null;
+}
+
+export async function managerApprovalRequestHash(body) {
+  const bytes = new TextEncoder().encode(JSON.stringify(canonicalManagerValue(body)));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function managerApprovalGrantsEnabled(env) {
+  return String(env.DEMO_MANAGER_GRANTS_REQUIRED || '').toLowerCase() === 'true';
+}
+
+function managerApprovalOperation(body) {
+  if (['cancelled', 'no_show'].includes(body?.status)) return 'operator_status';
+  if (body?.op === 'block' || (body?.op === 'clear' && body?.blockId)) return 'operator_floor';
+  if (body?.op === 'set' || (body?.op === 'clear' && body?.ruleId)) return 'operator_pacing';
+  return null;
+}
+
+async function consumeManagerApprovalGrant(request, env, body) {
+  if (!managerApprovalGrantsEnabled(env)) return true;
+  const operation = managerApprovalOperation(body);
+  if (!operation) return true;
+  const grant = body?.managerApprovalGrant;
+  const actor = body?.actor || {};
+  if (!grant || typeof grant !== 'object' || typeof grant.grantId !== 'string') return false;
+  const requestHash = await managerApprovalRequestHash(body);
+  const result = await callSupabaseRpc(env, 'reservation_demo_manager_grant_consume', {
+    payload: {
+      grantId: grant.grantId,
+      operation,
+      requestHash,
+      actorId: actor.id,
+      approverId: actor.managerApproverId
+    },
+    secret: env.DEMO_API_SECRET
+  });
+  return Boolean(result?.ok);
+}
+
 export function managerApprovalAllowed(request, env, body) {
   const expectedToken = env.DEMO_MANAGER_TOKEN;
   const approvalToken = request.headers.get('x-demo-manager-approval-token') || '';
@@ -174,8 +228,18 @@ export function managerApprovalAllowed(request, env, body) {
 }
 
 export function managerApprovalError(request, env, body) {
-  if (managerApprovalAllowed(request, env, body)) return null;
-  return json({ ok: false, error: 'manager_approval_required' }, 403);
+  if (!managerApprovalAllowed(request, env, body)) return json({ ok: false, error: 'manager_approval_required' }, 403);
+  return null;
+}
+
+export async function managerApprovalErrorAsync(request, env, body) {
+  if (!managerApprovalAllowed(request, env, body)) return json({ ok: false, error: 'manager_approval_required' }, 403);
+  try {
+    if (!(await consumeManagerApprovalGrant(request, env, body))) return json({ ok: false, error: 'manager_approval_required' }, 403);
+  } catch {
+    return json({ ok: false, error: 'manager_approval_required' }, 403);
+  }
+  return null;
 }
 
 export function operatorStatusNeedsManagerApproval(body) {
@@ -203,7 +267,7 @@ export async function handleOperatorStatus(request, env) {
   const body = await readJson(request);
   if (!body || typeof body !== 'object') return json({ ok: false, error: 'invalid_json' }, 400);
   if (operatorStatusNeedsManagerApproval(body)) {
-    const approvalError = managerApprovalError(request, env, body);
+    const approvalError = await managerApprovalErrorAsync(request, env, body);
     if (approvalError) return approvalError;
   }
   const result = await callOperatorStatusRpc(env, { ...body, operator: true });

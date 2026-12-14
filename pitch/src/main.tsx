@@ -23,7 +23,7 @@ import {
   searchAvailability,
   viewReservation
 } from './api';
-import type { OperatorActorPayload } from './api';
+import type { ManagerApprovalGrant, OperatorActorPayload } from './api';
 import type { AvailabilitySlot, BookingResult, GuestProfile, HoldResult, NotifyRequest, OperatorAuditEvent, OperatorState, PacingRule, ReservationSummary, SeatingSection, ServiceStage, SmsReadiness, TableBlock, TableCombination, TurnRisk, WaitlistEntry } from './types';
 import { formatLocalDate, formatLocalTime, isoDateInLosAngeles, localDateKey, localTimeKey, makeIdempotencyKey, nextBookableDate, statusLabel, venueInstantIso } from './utils';
 import './styles.css';
@@ -1892,6 +1892,13 @@ function OperatorPage() {
     return managerApproved && managerApprovalToken ? managerApprovalToken : undefined;
   }
 
+  async function managerApprovalGrantFor(operation: string, payload: Record<string, unknown>): Promise<ManagerApprovalGrant | undefined> {
+    if (!managerApproved || !managerApprovalToken) return undefined;
+    const result = await authorizeManager(token, currentOperatorActor(), managerApprovalToken, { operation, payload });
+    if (!result.ok || !result.grant) throw new Error(result.error || 'Manager approval grant unavailable');
+    return result.grant;
+  }
+
   function blockOfflineMutation(action: string) {
     if (isOnline) return false;
     const message = `Cannot ${action} while this iPad is offline. Reconnect before saving changes.`;
@@ -2050,7 +2057,12 @@ function OperatorPage() {
       let result: Awaited<ReturnType<typeof operatorStatus>> | null = null;
       for (let attempt = 0; attempt < 4; attempt += 1) {
         try {
-          const next = await operatorStatus(token, reference, nextStatus, tableCode, currentOperatorActor(), managerApprovalTokenForRequest());
+          const actor = currentOperatorActor();
+          const statusPayload: Record<string, unknown> = { reference, status: nextStatus, ...(tableCode ? { tableCode } : {}), actor };
+          const managerGrant = ['cancelled', 'no_show'].includes(nextStatus)
+            ? await managerApprovalGrantFor('operator_status', statusPayload)
+            : undefined;
+          const next = await operatorStatus(token, reference, nextStatus, tableCode, actor, managerApprovalTokenForRequest(), managerGrant);
           if (!next.ok) throw new Error(next.error || 'Operator update failed');
           result = next;
           break;
@@ -5303,7 +5315,7 @@ function OperatorPage() {
     setBlockBusy(true);
     markSyncSaving(`Blocking table ${table.code} from ${slotLabelForTime(tableBlockStartTime)} to ${slotLabelForTime(tableBlockEndTime)}.`);
     try {
-      const result = await operatorFloor(token, {
+      const floorPayload = {
         op: 'block',
         tableCode: table.code,
         date: selectedServiceDate,
@@ -5311,7 +5323,9 @@ function OperatorPage() {
         endTime: tableBlockEndTime,
         reason: tableBlockReason,
         actor: currentOperatorActor()
-      }, managerApprovalTokenForRequest());
+      } as const;
+      const managerGrant = await managerApprovalGrantFor('operator_floor', floorPayload);
+      const result = await operatorFloor(token, floorPayload, managerApprovalTokenForRequest(), managerGrant);
       if (!result.ok || !result.tableBlock) throw new Error(result.error || 'Table block failed');
       setFloorAction('seat');
       setFloorFocusTime(tableBlockStartTime);
@@ -5337,11 +5351,13 @@ function OperatorPage() {
     setBlockBusy(true);
     markSyncSaving(`Clearing block on table ${block.tableCode}.`);
     try {
-      const result = await operatorFloor(token, {
+      const floorPayload = {
         op: 'clear',
         blockId: block.id,
         actor: currentOperatorActor()
-      }, managerApprovalTokenForRequest());
+      } as const;
+      const managerGrant = await managerApprovalGrantFor('operator_floor', floorPayload);
+      const result = await operatorFloor(token, floorPayload, managerApprovalTokenForRequest(), managerGrant);
       if (!result.ok) throw new Error(result.error || 'Clear block failed');
       await load(undefined, `Cleared block on table ${block.tableCode}.`, `Clearing block on table ${block.tableCode}.`, 'saving');
     } catch (error) {
@@ -5362,14 +5378,16 @@ function OperatorPage() {
     markSyncSaving(`Saving pacing cap for ${slotLabelForTime(pacingSlotTime)}.`);
     try {
       const maxCovers = Math.max(0, Math.min(99, Number.isFinite(pacingMaxCovers) ? pacingMaxCovers : defaultPacingLimit));
-      const result = await operatorPacing(token, {
+      const pacingPayload = {
         op: 'set',
         date: selectedServiceDate,
         time: pacingSlotTime,
         maxCovers,
         reason: pacingReason,
         actor: currentOperatorActor()
-      }, managerApprovalTokenForRequest());
+      } as const;
+      const managerGrant = await managerApprovalGrantFor('operator_pacing', pacingPayload);
+      const result = await operatorPacing(token, pacingPayload, managerApprovalTokenForRequest(), managerGrant);
       if (!result.ok || !result.pacingRule) throw new Error(result.error || 'Pacing update failed');
       await load(undefined, `Capped ${slotLabelForTime(pacingSlotTime)} at ${maxCovers} covers.`, `Saving pacing cap for ${slotLabelForTime(pacingSlotTime)}.`, 'saving');
     } catch (error) {
@@ -5388,11 +5406,13 @@ function OperatorPage() {
     setPacingBusy(true);
     markSyncSaving(`Clearing pacing cap for ${slotLabelForTime(rule.slotTime)}.`);
     try {
-      const result = await operatorPacing(token, {
+      const pacingPayload = {
         op: 'clear',
         ruleId: rule.id,
         actor: currentOperatorActor()
-      }, managerApprovalTokenForRequest());
+      } as const;
+      const managerGrant = await managerApprovalGrantFor('operator_pacing', pacingPayload);
+      const result = await operatorPacing(token, pacingPayload, managerApprovalTokenForRequest(), managerGrant);
       if (!result.ok) throw new Error(result.error || 'Clear pacing failed');
       await load(undefined, `Cleared pacing cap for ${slotLabelForTime(rule.slotTime)}.`, `Clearing pacing cap for ${slotLabelForTime(rule.slotTime)}.`, 'saving');
     } catch (error) {
