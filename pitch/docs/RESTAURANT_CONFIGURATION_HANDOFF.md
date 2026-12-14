@@ -89,6 +89,8 @@ After the rulebook passes, a separate migration/apply command must be reviewed a
 6. Reconcile future Resy bookings and run the backup and rollback checks.
 7. Apply production configuration only after the launch checklist is signed.
 
+The repository now contains `supabase/migrations/20261215000000_reservation_production_baseline.sql`. It creates the private production reservation schema and the normalized venue, section, table, combination, service, guest, hold, reservation, allocation, idempotency, notification-outbox, and audit boundaries. It has no seed inserts, no real restaurant values, and no public or authenticated table grants. The migration is not applied by the demo deployment and must not be applied to the live project until the private rulebook, staff roster, schema review, backup plan, and staging rehearsal are approved.
+
 ## Deliberate external gates
 
 The following cannot be inferred from code or historical fixtures:

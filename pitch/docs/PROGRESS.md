@@ -729,3 +729,9 @@ Added `scripts/staff-roster-check.mjs` for a private-safe roster shape gate. It 
 GitHub Actions run `49352218162` deployed commit `735ad043f21262306d50fe3c524ec81ce1c5487d` successfully. Live health reports that release with backend ready, SMS database ready, SMS disabled, manager approval unconfigured, manager grants required, and synthetic reset disabled. Demo preflight passed all route and boundary checks. No reservation, SMS, database, or reset mutation occurred.
 
 Roster hardening commit `17c927bebf12454b6ecfa37b2302bcc72779a6a5` deployed successfully in GitHub Actions run `49352716201`. After Pages propagation, live health and demo preflight report that exact release. The strict roster gate now rejects reserved test domains and the tests verify that roster output does not include raw account identifiers. No reservation, SMS, database, or reset mutation occurred.
+
+## December 14, 2026 production reservation schema foundation
+
+Added the unapplied migration `supabase/migrations/20261215000000_reservation_production_baseline.sql`. It creates a private `reservation` schema with normalized venues, sections, physical tables, combinations, service templates and instances, guests, holds, reservations, allocations, idempotency commands, notification outbox, and audit events. Active table occupancy uses a PostgreSQL exclusion constraint to prevent overlapping assignments. Row-level security is enabled and public, anonymous, and authenticated table grants are revoked; only `service_role` receives table access. The migration contains no inserts, demo seed, real restaurant values, or runtime switch.
+
+Added structural migration tests covering the no-seed boundary, private grants, overlap protection, replay safety, and notification states. The migration has not been applied to Supabase. Applying it remains gated on the private rulebook, staff roster, staging rehearsal, backup plan, and manager approval.
