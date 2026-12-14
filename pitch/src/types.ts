@@ -28,6 +28,35 @@ export interface HoldResult {
 export type ServiceStage = 'not_started' | 'ordered' | 'fired' | 'entrees' | 'dessert' | 'check_dropped' | 'paid';
 export type TurnRisk = 'not_seated' | 'on_pace' | 'approaching_turn' | 'over_turn' | 'ready_to_turn' | string;
 
+export interface OperatorActor {
+  id: string;
+  name: string;
+  role: string;
+  initials: string;
+  canApprove?: boolean;
+  managerApprovedBy?: string;
+}
+
+export interface OperatorAuditEvent {
+  id: string;
+  actor: string;
+  action: string;
+  bookingReference?: string | null;
+  detail: Record<string, unknown>;
+  createdAt: string;
+  staffId?: string;
+  staffName?: string;
+  staffRole?: string;
+  staffInitials?: string;
+  managerApprovedBy?: string;
+  status?: string;
+  tableCode?: string;
+  serviceStage?: ServiceStage | string;
+  partySize?: string;
+  section?: SeatingSection | string;
+  startsAt?: string;
+}
+
 export interface ReservationSummary {
   reference: string;
   status: string;
@@ -47,7 +76,12 @@ export interface ReservationSummary {
   guestTags?: string[];
   guestPreferences?: string[];
   visitCount?: number;
+  noShowCount?: number;
+  cancelledCount?: number;
+  lastNoShowAt?: string | null;
+  lastCancelledAt?: string | null;
   privateNotePreview?: string;
+  auditEvents?: OperatorAuditEvent[];
   demoDisclaimer?: string;
 }
 
@@ -84,6 +118,10 @@ export interface GuestProfile {
   privateNote: string;
   visitCount: number;
   upcomingCount: number;
+  noShowCount: number;
+  cancelledCount: number;
+  lastNoShowAt?: string | null;
+  lastCancelledAt?: string | null;
   lastVisitAt?: string | null;
   createdAt: string;
   updatedAt?: string;
@@ -176,6 +214,7 @@ export interface WaitlistEntry {
 export interface OperatorState {
   ok: boolean;
   bookings: Array<ReservationSummary & { tableCode?: string; createdAt?: string }>;
+  auditEvents: OperatorAuditEvent[];
   holds: Array<{ id: string; partySize: number; section: SeatingSection; startsAt: string; expiresAt: string; status: string }>;
   waitlist: WaitlistEntry[];
   notifyRequests: NotifyRequest[];
@@ -184,8 +223,15 @@ export interface OperatorState {
   pacingRules: PacingRule[];
   tableCombinations: TableCombination[];
   notifications: Array<{ eventType: string; status: string; adapter: string; preview: Record<string, unknown>; createdAt: string }>;
+  feedIssues?: OperatorFeedIssue[];
   error?: string;
 }
+
+export type OperatorFeedIssue = {
+  key: 'waitlist' | 'notify' | 'profiles' | 'floor' | 'pacing';
+  label: string;
+  message: string;
+};
 
 export interface SmsReadiness {
   ok: boolean;

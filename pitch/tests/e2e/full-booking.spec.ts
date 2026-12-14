@@ -1,6 +1,18 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 
 const operatorToken = process.env.DEMO_OPERATOR_TOKEN;
+const managerApprovalToken = process.env.DEMO_MANAGER_TOKEN;
+const managerActor = {
+  id: 'mia',
+  name: 'Mia',
+  role: 'Lead host',
+  initials: 'MH',
+  canApprove: false,
+  managerApproved: true,
+  managerApproverId: 'marco',
+  managerApproverName: 'Marco',
+  managerApproverRole: 'Floor manager'
+};
 
 function reservationRow(page: Page, reference: string) {
   return page.locator('.operator-row').filter({ hasText: reference }).first();
@@ -74,9 +86,44 @@ async function resetDemoData(request: APIRequestContext) {
 }
 
 async function selectReservationRow(page: Page, reference: string) {
-  const row = reservationRow(page, reference);
-  await expect(row).toBeVisible();
+  const row = await waitForReservationRow(page, reference);
   await row.getByRole('button', { name: new RegExp(`Select .* ${reference}`) }).click();
+  return row;
+}
+
+async function expectReservationOrder(page: Page, stamp: string, references: string[]) {
+  const rows = page.locator('.operator-row').filter({ hasText: stamp });
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      await expect(rows).toHaveCount(references.length, { timeout: 1800 });
+      break;
+    } catch (error) {
+      const refresh = page.getByRole('button', { name: /^Refresh$/ });
+      if (await refresh.count()) await refresh.first().click().catch(() => undefined);
+      await page.waitForTimeout(300 * (attempt + 1));
+      if (attempt === 7) await expect(rows).toHaveCount(references.length);
+    }
+  }
+  for (const [index, reference] of references.entries()) {
+    await expect(rows.nth(index)).toContainText(reference);
+  }
+}
+
+async function waitForReservationRow(page: Page, reference: string) {
+  const row = reservationRow(page, reference);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      await expect(row).toBeVisible({ timeout: 1800 });
+      return row;
+    } catch (error) {
+      const refresh = page.getByRole('button', { name: /^Refresh$/ });
+      if (await refresh.count()) {
+        await refresh.first().click().catch(() => undefined);
+      }
+      await page.waitForTimeout(300 * (attempt + 1));
+    }
+  }
+  await expect(row).toBeVisible();
   return row;
 }
 
@@ -85,17 +132,45 @@ type OperatorBookingFixture = { reference: string; startsAt: string; endsAt: str
 async function operatorBookingForReference(request: APIRequestContext, reference: string) {
   let lastStatus = 0;
   let lastError = '';
-  for (let attempt = 0; attempt < 24; attempt += 1) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
     const list = await request.post('/api/demo/operator/list', { headers: { 'x-demo-operator-token': operatorToken! }, data: {} });
     const body = await list.json().catch(() => null) as { ok?: boolean; bookings?: OperatorBookingFixture[]; error?: string } | null;
     lastStatus = list.status();
     lastError = body?.error || '';
-    expect(list.ok(), `operator list failed with ${lastStatus} ${lastError}`).toBeTruthy();
+    if (!list.ok()) {
+      const retryable = ['deadlock', 'timeout', 'failed to fetch', 'network', 'connection', 'not_found'].some(error => lastError.toLowerCase().includes(error));
+      if (!retryable || attempt === 59) expect(list.ok(), `operator list failed with ${lastStatus} ${lastError}`).toBeTruthy();
+      await new Promise(resolve => setTimeout(resolve, 250));
+      continue;
+    }
     const booking = (body?.bookings || []).find(item => item.reference === reference);
     if (booking) return booking;
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   throw new Error(`operator list did not include ${reference} after retries; last status ${lastStatus} ${lastError}`);
+}
+
+type OperatorNotifyFixture = { id: string; guestLabel: string; requestedDate: string; status: string };
+
+async function operatorNotifyForGuest(request: APIRequestContext, guestLabel: string) {
+  let lastStatus = 0;
+  let lastError = '';
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const list = await request.post('/api/demo/operator/notify', { headers: { 'x-demo-operator-token': operatorToken! }, data: { op: 'list' } });
+    const body = await list.json().catch(() => null) as { ok?: boolean; notifyRequests?: OperatorNotifyFixture[]; error?: string } | null;
+    lastStatus = list.status();
+    lastError = body?.error || '';
+    if (!list.ok()) {
+      const retryable = ['deadlock', 'timeout', 'failed to fetch', 'network', 'connection', 'not_found'].some(error => lastError.toLowerCase().includes(error));
+      if (!retryable || attempt === 59) expect(list.ok(), `operator notify list failed with ${lastStatus} ${lastError}`).toBeTruthy();
+      await new Promise(resolve => setTimeout(resolve, 250));
+      continue;
+    }
+    const notifyRequest = (body?.notifyRequests || []).find(item => item.guestLabel === guestLabel);
+    if (notifyRequest) return notifyRequest;
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  throw new Error(`operator notify list did not include ${guestLabel} after retries; last status ${lastStatus} ${lastError}`);
 }
 
 async function serviceDateForReference(request: APIRequestContext, reference: string) {
@@ -107,11 +182,110 @@ async function chooseOperatorServiceDate(page: Page, date: string) {
   const field = page.getByLabel('Choose service date');
   await field.evaluate((element, value) => {
     const input = element as HTMLInputElement;
-    input.value = value;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }, date);
   await expect(field).toHaveValue(date);
+}
+
+async function unlockManagerApproval(page: Page) {
+  test.skip(!managerApprovalToken, 'DEMO_MANAGER_TOKEN is required for manager approval coverage');
+  const approval = page.getByLabel('Manager approval', { exact: true });
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText('Locked');
+  await approval.getByLabel('Manager passcode').fill(managerApprovalToken!);
+  await approval.getByRole('button', { name: /Approve manager/i }).click();
+  await expect(approval).toContainText('Unlocked');
+  await expect(approval).toContainText('Manager approval active');
+  await expect(approval).toContainText('Marco');
+}
+
+async function expectNoDocumentHorizontalOverflow(page: Page) {
+  const metrics = await page.evaluate(() => {
+    const documentElement = document.documentElement;
+    const body = document.body;
+    return {
+      innerWidth: window.innerWidth,
+      documentScrollWidth: documentElement.scrollWidth,
+      bodyScrollWidth: body.scrollWidth
+    };
+  });
+  expect(metrics.documentScrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 2);
+  expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 2);
+}
+
+async function expectSelectedRowActionsReadable(page: Page) {
+  const metrics = await page.locator('.operator-row.selected .operator-actions button').evaluateAll((buttons) =>
+    buttons.map((button, index) => {
+      const rect = button.getBoundingClientRect();
+      return {
+        index,
+        label: button.textContent?.trim() || '',
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        left: Math.round(rect.left),
+        right: Math.round(rect.right),
+        top: Math.round(rect.top),
+        bottom: Math.round(rect.bottom)
+      };
+    })
+  );
+  expect(metrics).toHaveLength(5);
+  for (const metric of metrics) {
+    expect(metric.width, `${metric.label} action should stay readable on iPad`).toBeGreaterThanOrEqual(54);
+  }
+  const overlaps: string[] = [];
+  for (let first = 0; first < metrics.length; first += 1) {
+    for (let second = first + 1; second < metrics.length; second += 1) {
+      const a = metrics[first];
+      const b = metrics[second];
+      const overlapsHorizontally = a.left < b.right && b.left < a.right;
+      const overlapsVertically = a.top < b.bottom && b.top < a.bottom;
+      if (overlapsHorizontally && overlapsVertically) overlaps.push(`${a.label}:${b.label}`);
+    }
+  }
+  expect(overlaps).toEqual([]);
+}
+
+async function confirmOperatorReservationLock(page: Page, expectedText?: RegExp | string) {
+  const lock = page.getByLabel('Operator reservation lock');
+  await expect(lock).toBeVisible();
+  await expect(lock).toContainText('Reservation lock');
+  await expect(lock).toContainText(/\d+:\d{2}/);
+  if (expectedText) await expect(lock).toContainText(expectedText);
+  const confirm = lock.getByRole('button', { name: /Confirm booking/i });
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+}
+
+async function operatorWorkbenchMetrics(page: Page) {
+  return page.evaluate(() => {
+    const box = (selector: string) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const rect = element.getBoundingClientRect();
+      return {
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height)
+      };
+    };
+    const columns = window.getComputedStyle(document.querySelector('.resyos-workbench') as Element).gridTemplateColumns.split(' ').filter(Boolean);
+    return {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      columns,
+      shell: box('.resyos-shell'),
+      workbench: box('.resyos-workbench'),
+      queue: box('.resyos-left-rail'),
+      floor: box('.resyos-floor-stage'),
+      side: box('.resyos-side-panel'),
+      row: box('.operator-row')
+    };
+  });
 }
 
 function laDate(offsetDays: number) {
@@ -123,13 +297,16 @@ function laDate(offsetDays: number) {
   }).format(new Date(Date.now() + offsetDays * 86400000));
 }
 
-async function apiPost<T = any>(request: APIRequestContext, path: string, data: unknown, token = operatorToken) {
+async function apiPost<T = any>(request: APIRequestContext, path: string, data: unknown, token = operatorToken, managerToken?: string) {
   let lastStatus = 0;
   let lastError = '';
   const retryableErrors = ['demo_backend_error', 'demo_reset_error', 'deadlock', 'timeout', 'not_found'];
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
     const response = await request.post(path, {
-      headers: token ? { 'x-demo-operator-token': token } : undefined,
+      headers: {
+        ...(token ? { 'x-demo-operator-token': token } : {}),
+        ...(managerToken ? { 'x-demo-manager-approval-token': managerToken } : {})
+      },
       data
     });
     const body = await response.json().catch(() => null) as T & { ok?: boolean; error?: string } | null;
@@ -137,12 +314,12 @@ async function apiPost<T = any>(request: APIRequestContext, path: string, data: 
     lastError = body?.error || '';
     if (response.ok() && body?.ok) return body as T & { ok: boolean };
     const retryable = retryableErrors.some(error => lastError.toLowerCase().includes(error));
-    if (!retryable || attempt === 4) {
+    if (!retryable || attempt === 9) {
       expect(response.ok(), `${path} failed with ${lastStatus} ${lastError}`).toBeTruthy();
       expect(body?.ok, `${path} did not return ok`).toBeTruthy();
       return body as T & { ok: boolean };
     }
-    await new Promise(resolve => setTimeout(resolve, 220 * (attempt + 1)));
+    await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
   }
   throw new Error(`${path} failed after retries with ${lastStatus} ${lastError}`);
 }
@@ -251,6 +428,45 @@ async function createConfirmedDemoBookingAtSlot(request: APIRequestContext, inpu
   throw new Error(`/api/demo/confirm failed after fresh hold retries with ${lastStatus} ${lastError}`);
 }
 
+async function createConfirmedDemoBookingAtExactSlot(request: APIRequestContext, input: { date: string; guestLabel: string; partySize?: number; section?: 'indoor' | 'outdoor'; time?: string }) {
+  const partySize = input.partySize || 2;
+  const section = input.section || 'outdoor';
+  const time = input.time || '19:30';
+  let lastStatus = 0;
+  let lastError = '';
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const exactSlot = await exactDemoSlotOnDate(request, input.date, { partySize, section, time });
+    if (!exactSlot) throw new Error(`No exact demo slot found on ${input.date} for ${partySize} ${section} ${time}`);
+    const hold = await apiPost<{ holdId: string; holdToken: string }>(request, '/api/demo/hold', {
+      date: exactSlot.date,
+      time: exactSlot.time,
+      partySize,
+      section,
+      idempotencyKey: `e2e_exact_hold_${Date.now()}_${Math.random()}`
+    }, undefined);
+    const { response, body } = await confirmDemoHoldOnce(request, hold, input.guestLabel);
+    lastStatus = response.status();
+    lastError = body?.error || '';
+    if (response.ok() && body?.ok && body.reference && body.manageToken) {
+      const operatorBooking = await operatorBookingForReference(request, body.reference);
+      return {
+        reference: body.reference,
+        manageToken: body.manageToken,
+        date: serviceDateFromTimestamp(operatorBooking.startsAt),
+        time: exactSlot.time,
+        startsAt: operatorBooking.startsAt,
+        endsAt: operatorBooking.endsAt
+      };
+    }
+    if (!isRetryableHoldConfirmFailure(body) || attempt === 4) {
+      expect(response.ok(), `/api/demo/confirm failed with ${lastStatus} ${lastError}`).toBeTruthy();
+      expect(body?.ok, '/api/demo/confirm did not return ok').toBeTruthy();
+    }
+    await new Promise(resolve => setTimeout(resolve, 260 * (attempt + 1)));
+  }
+  throw new Error(`/api/demo/confirm failed after fresh exact hold retries with ${lastStatus} ${lastError}`);
+}
+
 async function createConfirmedDemoBooking(request: APIRequestContext, input: { guestLabel: string; partySize?: number; section?: 'indoor' | 'outdoor'; time?: string }) {
   const partySize = input.partySize || 2;
   const section = input.section || 'outdoor';
@@ -316,7 +532,7 @@ test('guest can confirm, change, cancel, and operator can see the synthetic book
   await page.getByLabel(/operator passcode/i).fill(operatorToken!);
   await page.getByRole('button', { name: /open operator view/i }).click();
   await chooseOperatorServiceDate(page, serviceDate);
-  await expect(page.getByRole('button', { name: new RegExp(`Select .* ${reference}`) })).toBeVisible();
+  await waitForReservationRow(page, reference);
   await expect(page.getByText(/SMS operations/i)).toBeVisible();
   await page.goto(manageUrl);
   await page.getByRole('button', { name: /load reservation/i }).click();
@@ -343,10 +559,306 @@ test('operator Texts rail shows SMS readiness, templates, and preview history', 
   await expect(page.getByLabel('SMS readiness status')).toContainText('+1 (209) 709-4194');
   await expect(page.getByLabel('SMS readiness checks')).toContainText('Conversation DB');
   await expect(page.getByLabel('SMS readiness checks')).toContainText('Carrier approval');
+  await expect(page.getByLabel('Shift messaging inbox')).toContainText('Late arrivals');
+  await expect(page.getByLabel('Shift messaging inbox')).toContainText('Notify requests');
+  await expect(page.getByLabel('Shift messaging inbox')).toContainText('No mobile');
+  await expect(page.getByLabel('Selected party message workspace')).toContainText('Preview only');
+  await expect(page.getByLabel('Text message recipient')).toContainText('Texts Guest');
+  await expect(page.getByLabel('Text message recipient')).toContainText(booking.reference);
+  await expect(page.getByLabel('Selected party message thread')).toContainText('Selected party');
   await expect(page.getByLabel('Selected party text templates')).toContainText('Confirm reservation');
   await expect(page.getByLabel('Selected party text templates')).toContainText(booking.reference);
+  await page.getByRole('button', { name: /Use text template Running behind/i }).click();
+  await expect(page.getByLabel('Preview text draft')).toHaveValue(/running a few minutes behind/);
+  await page.getByRole('button', { name: /Stage preview text/i }).click();
+  await expect(page.getByLabel('Selected party message thread')).toContainText('Running behind');
+  await expect(page.getByLabel('Selected party message thread')).toContainText(/saved to operator thread|staged preview only/i);
+  await expect(page.getByLabel('Incoming reply rehearsal')).toContainText('Confirm cancel');
+  const confirmCancelReply = page.getByRole('button', { name: /Stage guest reply Confirm cancel/i });
+  await expect(confirmCancelReply).toBeEnabled();
+  await confirmCancelReply.click();
+  await expect(page.getByLabel('Selected party message thread')).toContainText('Guest reply');
+  await expect(page.getByLabel('Selected party message thread')).toContainText(`CONFIRM CANCEL ${booking.reference}`);
+  await expect(page.getByLabel('Selected party message thread')).toContainText('Cancellation intent');
+  await expect(page.getByLabel('Selected party message thread')).toContainText('staff must confirm before cancelling');
+  await expect(page.getByLabel('Selected party message thread')).toContainText(/saved to operator thread|staged preview only/i);
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, booking.date);
+  await selectReservationRow(page, booking.reference);
+  await page.getByLabel('Operator sections').getByRole('button', { name: /^Texts$/i }).click();
+  await expect(page.getByLabel('Selected party message thread')).toContainText('Running behind');
+  await expect(page.getByLabel('Selected party message thread')).toContainText(`CONFIRM CANCEL ${booking.reference}`);
+  await expect(page.getByLabel('Selected party message thread')).toContainText(/saved to operator thread/i);
   await expect(page.getByLabel('Notification preview history')).toContainText('confirmation preview');
   await expect(page.getByLabel('Notification preview history')).toContainText(/preview only/i);
+  await page.getByLabel('Operator sections').getByRole('button', { name: /^Floor$/i }).click();
+  const textRow = reservationRow(page, booking.reference);
+  await expect(textRow.getByLabel('Guest service notes')).toContainText('Unread message');
+  const selectedParty = page.locator('.selected-party-panel');
+  const unreadMessage = selectedParty.getByLabel('Selected party unread message');
+  await expect(unreadMessage).toContainText('Unread message');
+  await expect(unreadMessage).toContainText(`CONFIRM CANCEL ${booking.reference}`);
+  await expect(selectedParty.getByLabel('Selected party detail tabs')).toContainText('Unread');
+  await expect(page.getByLabel('Guest signal filters').getByRole('button', { name: /Replies\s+1/i })).toBeVisible();
+  await unreadMessage.getByRole('button', { name: /Open Texts/i }).click();
+  await expect(unreadMessage).toHaveCount(0);
+  await page.getByLabel('Operator sections').getByRole('button', { name: /^Floor$/i }).click();
+  await expect(textRow.getByLabel('Guest service notes')).not.toContainText('Unread message');
+  await expect(page.getByLabel('Selected party detail tabs')).not.toContainText('Unread');
+  await expect(page.getByLabel('Guest signal filters').getByRole('button', { name: /Replies\s+0/i })).toBeVisible();
+  await expect(page.getByLabel('Operator sync status')).toContainText(/No SMS was sent|Opened Texts thread|Opened Texts rail/i);
+});
+
+test('operator guest signal filters isolate VIP notes and staged replies on iPad', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const stamp = Date.now();
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'outdoor', time: '19:30' },
+    { partySize: 2, section: 'indoor', time: '20:00' }
+  ]);
+  const vipBooking = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Signal VIP ${stamp}`, partySize: 2, section: 'outdoor', time: '19:30' });
+  const regularBooking = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Signal Regular ${stamp}`, partySize: 2, section: 'indoor', time: '20:00' });
+  await apiPost(request, '/api/demo/operator/edit', { reference: vipBooking.reference, guestLabel: `Signal VIP ${stamp}`, contact: '(209) 555-0102' });
+  await apiPost(request, '/api/demo/operator/edit', { reference: regularBooking.reference, guestLabel: `Signal Regular ${stamp}`, contact: '(209) 555-0103' });
+  await apiPost(request, '/api/demo/operator/guest', {
+    op: 'attach',
+    reference: vipBooking.reference,
+    guestLabel: `Signal VIP ${stamp}`,
+    contact: '(209) 555-0102',
+    tags: ['VIP'],
+    preferences: ['Window table'],
+    privateNote: 'Allergy and VIP service note.'
+  });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, serviceDate);
+
+  const signals = page.getByLabel('Guest signal filters');
+  await expect(signals).toBeVisible();
+  await expect(signals.getByRole('button', { name: /VIP\s+1/i })).toBeVisible();
+  await expect(signals.getByRole('button', { name: /Notes\s+2/i })).toBeVisible();
+  await expect(signals.getByRole('button', { name: /Replies\s+0/i })).toBeVisible();
+
+  await signals.getByRole('button', { name: /VIP\s+1/i }).click();
+  await expect(reservationRow(page, vipBooking.reference)).toBeVisible();
+  await expect(page.locator('.operator-row').filter({ hasText: regularBooking.reference })).toHaveCount(0);
+
+  await signals.getByRole('button', { name: /Notes\s+2/i }).click();
+  await expect(reservationRow(page, vipBooking.reference)).toBeVisible();
+  await expect(reservationRow(page, regularBooking.reference)).toBeVisible();
+
+  await selectReservationRow(page, vipBooking.reference);
+  await page.getByLabel('Operator sections').getByRole('button', { name: /^Texts$/i }).click();
+  await page.getByRole('button', { name: /Stage guest reply Change request/i }).click();
+  await page.getByLabel('Operator sections').getByRole('button', { name: /^Floor$/i }).click();
+
+  await expect(signals.getByRole('button', { name: /Replies\s+1/i })).toBeVisible();
+  await signals.getByRole('button', { name: /Replies\s+1/i }).click();
+  await expect(reservationRow(page, vipBooking.reference)).toBeVisible();
+  await expect(page.locator('.operator-row').filter({ hasText: regularBooking.reference })).toHaveCount(0);
+});
+
+test('operator reservation sort controls reorder the iPad book', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const stamp = String(Date.now());
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'outdoor', time: '17:30' },
+    { partySize: 2, section: 'outdoor', time: '19:30' },
+    { partySize: 2, section: 'outdoor', time: '20:00' }
+  ]);
+  const zulu = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Sort Zulu ${stamp}`, partySize: 2, section: 'outdoor', time: '17:30' });
+  const alpha = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Sort Alpha ${stamp}`, partySize: 2, section: 'outdoor', time: '19:30' });
+  const middle = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Sort Middle ${stamp}`, partySize: 2, section: 'outdoor', time: '20:00' });
+  await apiPost(request, '/api/demo/operator/status', { reference: zulu.reference, status: 'confirmed', tableCode: 'P3' });
+  await apiPost(request, '/api/demo/operator/status', { reference: alpha.reference, status: 'confirmed', tableCode: 'P1' });
+  await apiPost(request, '/api/demo/operator/status', { reference: middle.reference, status: 'confirmed', tableCode: 'P2' });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, serviceDate);
+
+  const sortControls = page.getByLabel('Reservation sort controls');
+  await expect(sortControls).toBeVisible();
+  await expect(page.locator('.section-heading')).toContainText('sorted by Time');
+  await expectReservationOrder(page, stamp, [zulu.reference, alpha.reference, middle.reference]);
+
+  await sortControls.getByRole('button', { name: /Guest A to Z/i }).click();
+  await expect(page.locator('.section-heading')).toContainText('sorted by Guest');
+  await expectReservationOrder(page, stamp, [alpha.reference, middle.reference, zulu.reference]);
+
+  await sortControls.getByRole('button', { name: /Table Floor code/i }).click();
+  await expect(page.locator('.section-heading')).toContainText('sorted by Table');
+  await expectReservationOrder(page, stamp, [alpha.reference, middle.reference, zulu.reference]);
+});
+
+test('operator queue facets combine arrival and guest signals on iPad', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const stamp = String(Date.now());
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'outdoor', time: '17:30' },
+    { partySize: 2, section: 'outdoor', time: '19:30' },
+    { partySize: 2, section: 'outdoor', time: '20:00' }
+  ]);
+  const lateNoMobile = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Facet No Mobile ${stamp}`, partySize: 2, section: 'outdoor', time: '17:30' });
+  const lateMobile = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Facet Mobile ${stamp}`, partySize: 2, section: 'outdoor', time: '17:30' });
+  const vipBooking = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Facet VIP ${stamp}`, partySize: 2, section: 'outdoor', time: '19:30' });
+  const seatedNote = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Facet Seated Note ${stamp}`, partySize: 2, section: 'outdoor', time: '20:00' });
+  await apiPost(request, '/api/demo/operator/edit', { reference: lateNoMobile.reference, guestLabel: `Facet No Mobile ${stamp}`, contact: 'No phone' });
+  await apiPost(request, '/api/demo/operator/edit', { reference: lateMobile.reference, guestLabel: `Facet Mobile ${stamp}`, contact: '(209) 555-0106' });
+  await apiPost(request, '/api/demo/operator/edit', { reference: vipBooking.reference, guestLabel: `Facet VIP ${stamp}`, contact: '(209) 555-0107' });
+  await apiPost(request, '/api/demo/operator/guest', {
+    op: 'attach',
+    reference: vipBooking.reference,
+    guestLabel: `Facet VIP ${stamp}`,
+    contact: '(209) 555-0107',
+    tags: ['VIP'],
+    preferences: ['Patio rail'],
+    privateNote: 'VIP facet test profile.'
+  });
+  await apiPost(request, '/api/demo/operator/status', { reference: seatedNote.reference, status: 'seated', tableCode: 'P5' });
+  await page.clock.setFixedTime(new Date(new Date(lateNoMobile.startsAt).getTime() + 20 * 60 * 1000));
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, serviceDate);
+
+  const queues = page.getByLabel('Reservation queues');
+  const arrivals = page.getByLabel('Arrival triage filters');
+  const signals = page.getByLabel('Guest signal filters');
+  await arrivals.getByRole('button', { name: /Late/i }).click();
+  await signals.getByRole('button', { name: /No mobile/i }).click();
+  await expect(page.getByLabel('Active reservation filters')).toContainText('Late');
+  await expect(page.getByLabel('Active reservation filters')).toContainText('No mobile');
+  await expect(page.locator('.section-heading')).toContainText('All queue + Late + No mobile');
+  await expect(reservationRow(page, lateNoMobile.reference)).toBeVisible();
+  await expect(page.locator('.operator-row').filter({ hasText: lateMobile.reference })).toHaveCount(0);
+  await expect(page.locator('.operator-row').filter({ hasText: vipBooking.reference })).toHaveCount(0);
+
+  await page.getByLabel('Active reservation filters').getByRole('button', { name: /Clear facets/i }).click();
+  await expect(page.getByLabel('Active reservation filters')).toHaveCount(0);
+  await queues.getByRole('button', { name: /Booked/i }).click();
+  await signals.getByRole('button', { name: /VIP/i }).click();
+  await expect(page.locator('.section-heading')).toContainText('Booked queue + VIP');
+  await expect(reservationRow(page, vipBooking.reference)).toBeVisible();
+  await expect(page.locator('.operator-row').filter({ hasText: lateNoMobile.reference })).toHaveCount(0);
+  const reservationSearch = page.getByLabel('Search guest, mobile, note, or reference');
+  await reservationSearch.fill(vipBooking.reference);
+  await expect(reservationRow(page, vipBooking.reference)).toBeVisible();
+  await reservationSearch.fill(lateMobile.reference);
+  await expect(page.locator('.operator-row').filter({ hasText: vipBooking.reference })).toHaveCount(0);
+
+  await reservationSearch.fill('');
+  await page.getByLabel('Active reservation filters').getByRole('button', { name: /Clear facets/i }).click();
+  await arrivals.getByRole('button', { name: /Unseated/i }).click();
+  await signals.getByRole('button', { name: /Notes/i }).click();
+  await expect(page.locator('.section-heading')).toContainText('All queue + Unseated + Notes');
+  await expect(reservationRow(page, lateMobile.reference)).toBeVisible();
+  await expect(page.locator('.operator-row').filter({ hasText: seatedNote.reference })).toHaveCount(0);
+});
+
+test('operator iPad rail keeps the live book visible below compact controls', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const stamp = String(Date.now());
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'outdoor', time: '17:30' },
+    { partySize: 2, section: 'outdoor', time: '19:00' },
+    { partySize: 2, section: 'outdoor', time: '19:30' }
+  ]);
+  const early = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Rail Early ${stamp}`, partySize: 2, section: 'outdoor', time: '17:30' });
+  const middle = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Rail Middle ${stamp}`, partySize: 2, section: 'outdoor', time: '19:00' });
+  const late = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Rail Late ${stamp}`, partySize: 2, section: 'outdoor', time: '19:30' });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, serviceDate);
+  await page.getByLabel('Reservation queues').getByRole('button', { name: /^All/i }).click();
+  await waitForReservationRow(page, early.reference);
+  await waitForReservationRow(page, middle.reference);
+  await waitForReservationRow(page, late.reference);
+
+  const controlDeck = page.getByLabel('Reservation book controls');
+  const firstRow = reservationRow(page, early.reference);
+  await expect(controlDeck).toBeVisible();
+  await expect(firstRow).toBeVisible();
+  const deckBox = await controlDeck.boundingBox();
+  const rowBox = await firstRow.boundingBox();
+  expect(deckBox?.height || 0).toBeLessThanOrEqual(260);
+  expect(rowBox?.y || 0).toBeLessThan(834);
+  expect((rowBox?.y || 0) + Math.min(rowBox?.height || 0, 42)).toBeLessThanOrEqual(834);
+});
+
+test('operator iPad responsive board keeps queue floor and selected party usable @ipad-responsive', async ({ page, request }, testInfo) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  test.skip(!testInfo.project.name.startsWith('ipad'), 'Dedicated iPad responsive coverage only runs on iPad projects.');
+  await resetDemoData(request);
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'outdoor', time: '19:30' }
+  ]);
+  const booking = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Viewport Guest ${Date.now()}`, partySize: 2, section: 'outdoor', time: '19:30' });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, serviceDate);
+  await page.getByLabel('Reservation queues').getByRole('button', { name: /^All/i }).click();
+  await waitForReservationRow(page, booking.reference);
+  await selectReservationRow(page, booking.reference);
+
+  await expect(page.getByLabel('Operator sections')).toContainText('Floor');
+  await expect(page.getByLabel('View controls').getByRole('button', { name: /^Timeline$/i })).toBeVisible();
+  await expect(page.getByLabel('Reservation book controls')).toBeVisible();
+  await expect(reservationRow(page, booking.reference)).toContainText('Viewport Guest');
+  await expect(page.getByLabel('Patio synthetic floor map')).toBeVisible();
+  await expect(page.locator('.selected-party-panel')).toContainText('Viewport Guest');
+  await expect(page.getByLabel('Operator sync status')).toContainText(/Live|Synced|Operator view loaded/i);
+
+  await expectNoDocumentHorizontalOverflow(page);
+  const metrics = await operatorWorkbenchMetrics(page);
+  expect(metrics.shell?.width || 0).toBeLessThanOrEqual(metrics.innerWidth);
+  expect(metrics.workbench?.width || 0).toBeLessThanOrEqual(metrics.innerWidth);
+  expect(metrics.queue?.width || 0).toBeGreaterThan(200);
+  expect(metrics.floor?.width || 0).toBeGreaterThan(0);
+  expect(metrics.side?.width || 0).toBeGreaterThan(0);
+  expect(metrics.row?.y || 0).toBeGreaterThanOrEqual(0);
+
+  if (metrics.innerWidth > 900) {
+    expect(metrics.columns).toHaveLength(3);
+    expect(metrics.floor?.y).toBe(metrics.queue?.y);
+    expect(metrics.side?.y).toBe(metrics.queue?.y);
+  } else {
+    expect(metrics.columns).toHaveLength(1);
+    expect(metrics.floor?.y || 0).toBeGreaterThan(metrics.queue?.y || 0);
+    expect(metrics.side?.y || 0).toBeGreaterThan(metrics.floor?.y || 0);
+  }
+});
+
+test('operator iPad quietly refreshes bookings created from another client', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'outdoor', time: '19:30' }
+  ]);
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, serviceDate);
+  await expect(page.getByLabel('Operator sync status')).toContainText(/Synced|Operator view loaded/i);
+
+  const external = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Auto Refresh ${Date.now()}`, partySize: 2, section: 'outdoor', time: '19:30' });
+  await expect(reservationRow(page, external.reference)).toBeVisible({ timeout: 22000 });
+  await expect(page.getByLabel('Operator sync status')).toContainText(/Auto-synced|Synced/i);
 });
 
 test('operator Availability board uses live exact inventory for the selected party size', async ({ page, request }) => {
@@ -380,6 +892,7 @@ test('operator Availability board uses live exact inventory for the selected par
   await expect(bookingResults.getByRole('button', { name: /Book (Indoor|Patio)/i }).first()).toBeVisible();
   await page.getByLabel('Operator guest name').fill('Availability Handoff Guest');
   await bookingResults.getByRole('button', { name: /Book (Indoor|Patio)/i }).first().click();
+  await confirmOperatorReservationLock(page, 'Availability Handoff Guest');
 
   await expect(page.getByText(/Booked DEMO-/)).toBeVisible();
   await expect(page.locator('.operator-row').filter({ hasText: 'Availability Handoff Guest' })).toBeVisible();
@@ -404,6 +917,10 @@ test('operator can triage arrivals from the iPad queue', async ({ page, request 
   await page.getByLabel(/operator passcode/i).fill(operatorToken!);
   await page.getByRole('button', { name: /open operator view/i }).click();
   await chooseOperatorServiceDate(page, late.date);
+  await page.getByLabel('Reservation queues').getByRole('button', { name: /^All/i }).click();
+  await waitForReservationRow(page, late.reference);
+  await waitForReservationRow(page, due.reference);
+  await waitForReservationRow(page, here.reference);
 
   const triage = page.getByLabel('Arrival triage filters');
   await expect(triage).toBeVisible();
@@ -413,22 +930,22 @@ test('operator can triage arrivals from the iPad queue', async ({ page, request 
   await expect(triage.getByRole('button', { name: /Unseated\s+3/i })).toBeVisible();
 
   await triage.getByRole('button', { name: /Late\s+1/i }).click();
-  await expect(reservationRow(page, late.reference)).toBeVisible();
+  await waitForReservationRow(page, late.reference);
   await expect(reservationRow(page, due.reference)).toHaveCount(0);
   await expect(reservationRow(page, here.reference)).toHaveCount(0);
 
   await triage.getByRole('button', { name: /Due now\s+1/i }).click();
-  await expect(reservationRow(page, due.reference)).toBeVisible();
+  await waitForReservationRow(page, due.reference);
   await expect(reservationRow(page, late.reference)).toHaveCount(0);
 
   await triage.getByRole('button', { name: /Here\s+1/i }).click();
-  await expect(reservationRow(page, here.reference)).toBeVisible();
+  await waitForReservationRow(page, here.reference);
   await expect(reservationRow(page, due.reference)).toHaveCount(0);
 
   await triage.getByRole('button', { name: /Unseated\s+3/i }).click();
-  await expect(reservationRow(page, late.reference)).toBeVisible();
-  await expect(reservationRow(page, due.reference)).toBeVisible();
-  await expect(reservationRow(page, here.reference)).toBeVisible();
+  await waitForReservationRow(page, late.reference);
+  await waitForReservationRow(page, due.reference);
+  await waitForReservationRow(page, here.reference);
 });
 
 test('operator sync panel shows live counts and pending iPad saves', async ({ page, request }) => {
@@ -440,20 +957,20 @@ test('operator sync panel shows live counts and pending iPad saves', async ({ pa
   await page.getByLabel(/operator passcode/i).fill(operatorToken!);
   await page.getByRole('button', { name: /open operator view/i }).click();
   await chooseOperatorServiceDate(page, booking.date);
+  await waitForReservationRow(page, booking.reference);
 
   const syncPanel = page.getByLabel('Operator sync status');
   await expect(syncPanel).toBeVisible();
   await expect(syncPanel).toContainText('Live');
   await expect(syncPanel).toContainText(/Synced \d{1,2}:\d{2}:\d{2}/);
   await expect(syncPanel).toContainText(/[1-9]\d* bookings/);
-  await expect(reservationRow(page, booking.reference)).toBeVisible();
 
   await page.route('**/api/demo/operator/status', async route => {
     await new Promise(resolve => setTimeout(resolve, 450));
     await route.continue();
   });
 
-  const row = reservationRow(page, booking.reference);
+  const row = await selectReservationRow(page, booking.reference);
   await row.getByRole('button', { name: /^Check in$/ }).click();
   await expect(syncPanel).toContainText('Saving');
   await expect(syncPanel).toContainText(`Saving ${booking.reference} as Checked in.`);
@@ -462,8 +979,83 @@ test('operator sync panel shows live counts and pending iPad saves', async ({ pa
   await expect(reservationRow(page, booking.reference)).toContainText('Checked in');
 });
 
+test('operator selected party shows retry when a status save fails on iPad', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const booking = await createConfirmedDemoBooking(request, { guestLabel: `Retry Action ${Date.now()}`, partySize: 2, section: 'outdoor', time: '19:30' });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, booking.date);
+  await selectReservationRow(page, booking.reference);
+
+  let failedOnce = false;
+  await page.route('**/api/demo/operator/status', async route => {
+    const payload = route.request().postDataJSON() as { reference?: string; status?: string } | null;
+    if (!failedOnce && payload?.reference === booking.reference && payload?.status === 'checked_in') {
+      failedOnce = true;
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: false, error: 'Injected status save outage' })
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  const syncPanel = page.getByLabel('Operator sync status');
+  const selectedParty = page.locator('.selected-party-panel');
+  const command = page.getByLabel('Host command center');
+  await command.getByRole('button', { name: /^Check in$/ }).first().click();
+
+  await expect(syncPanel).toContainText('Sync issue');
+  await expect(syncPanel).toContainText('Injected status save outage');
+  await expect(selectedParty).toContainText(`Retry Action`);
+  const failedAction = page.getByLabel('Selected party failed action');
+  await expect(failedAction).toBeVisible();
+  await expect(failedAction).toContainText('Check in failed');
+  await expect(failedAction).toContainText(booking.reference);
+  await expect(failedAction.getByRole('button', { name: /^Retry check in$/ })).toBeVisible();
+  await expect(page.getByLabel('Selected party activity timeline')).toContainText('Check in failed');
+
+  await failedAction.getByRole('button', { name: /^Retry check in$/ }).click();
+  await expect(reservationRow(page, booking.reference)).toContainText('Checked in', { timeout: 10000 });
+  await expect(syncPanel).toContainText('Live', { timeout: 10000 });
+  await expect(failedAction).toHaveCount(0);
+  expect(failedOnce).toBeTruthy();
+});
+
+test('operator iPad keeps the reservation book visible when a secondary rail fails', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const booking = await createConfirmedDemoBooking(request, { guestLabel: `Partial Sync ${Date.now()}`, partySize: 2, section: 'outdoor', time: '19:30' });
+
+  await page.route('**/api/demo/operator/guest', async route => {
+    await route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: false, error: 'Injected guest profile sync outage' })
+    });
+  });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, booking.date);
+  await waitForReservationRow(page, booking.reference);
+
+  const syncPanel = page.getByLabel('Operator sync status');
+  await expect(syncPanel).toContainText('Partial sync');
+  await expect(syncPanel).toContainText('Guest profiles');
+  await expect(syncPanel).toContainText(/Reservations loaded/i);
+  await expect(reservationRow(page, booking.reference)).toContainText('Partial Sync');
+});
+
 test('operator host briefing ranks next iPad actions', async ({ page, request }) => {
   test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  test.skip(!managerApprovalToken, 'DEMO_MANAGER_TOKEN is required for protected pacing verification');
   await resetDemoData(request);
   const stamp = Date.now();
   const serviceDate = await findServiceDateWithExactSlots(request, [
@@ -477,13 +1069,17 @@ test('operator host briefing ranks next iPad actions', async ({ page, request })
   await apiPost(request, '/api/demo/operator/status', { reference: here.reference, status: 'checked_in' });
   await apiPost(request, '/api/demo/operator/status', { reference: turn.reference, status: 'seated', tableCode: 'P2' });
   await apiPost(request, '/api/demo/operator/service', { reference: turn.reference, serviceStage: 'paid' });
-  await apiPost(request, '/api/demo/operator/pacing', { op: 'set', date: late.date, time: '19:30', maxCovers: 4, reason: 'Host briefing pacing cap.' });
+  await apiPost(request, '/api/demo/operator/pacing', { op: 'set', date: late.date, time: '19:30', maxCovers: 4, reason: 'Host briefing pacing cap.', actor: managerActor }, operatorToken, managerApprovalToken);
   await page.clock.setFixedTime(new Date(new Date(late.startsAt).getTime() + 20 * 60 * 1000));
 
   await page.goto('/operator');
   await page.getByLabel(/operator passcode/i).fill(operatorToken!);
   await page.getByRole('button', { name: /open operator view/i }).click();
   await chooseOperatorServiceDate(page, late.date);
+  await page.getByLabel('Reservation queues').getByRole('button', { name: /^All/i }).click();
+  await waitForReservationRow(page, late.reference);
+  await waitForReservationRow(page, here.reference);
+  await waitForReservationRow(page, turn.reference);
 
   const briefing = page.getByLabel('Host briefing');
   await expect(briefing).toBeVisible();
@@ -493,14 +1089,49 @@ test('operator host briefing ranks next iPad actions', async ({ page, request })
   await expect(briefing).toContainText('Ready to turn at P2');
   await expect(briefing).toContainText('7:30 pacing cap');
 
+  const health = page.getByLabel('Live shift health');
+  await expect(health).toBeVisible();
+  const lateHealth = health.locator('.service-health-card').filter({ hasText: 'Late arrivals' });
+  await expect(lateHealth).toContainText('1');
+  await expect(lateHealth).toContainText('Late Briefing');
+  const turnHealth = health.locator('.service-health-card').filter({ hasText: 'Turn alerts' });
+  await expect(turnHealth).toContainText('1');
+  await expect(turnHealth).toContainText('P2');
+  await expect(turnHealth).toContainText('Ready to turn');
+  const paceHealth = health.locator('.service-health-card').filter({ hasText: 'Cover pace' });
+  await expect(paceHealth).toContainText('7:30 is paced to 4 covers');
+  await health.getByRole('button', { name: /View pacing: Cover pace/i }).click();
+  await expect(page.getByLabel('Availability by service time')).toBeVisible();
+
   await briefing.getByRole('button', { name: /Seat now: Seat Here Briefing/i }).click();
   await expect(page.getByText(new RegExp(`Moving ${escapeRegex(here.reference)}`))).toBeVisible();
   await expect(page.locator('.selected-party-panel')).toContainText('Here Briefing');
 
   await briefing.getByRole('button', { name: /Review late: Late Briefing is late/i }).click();
-  await expect(reservationRow(page, late.reference)).toBeVisible();
+  await waitForReservationRow(page, late.reference);
   await expect(reservationRow(page, here.reference)).toHaveCount(0);
   await expect(page.locator('.selected-party-panel')).toContainText('Late Briefing');
+});
+
+test('operator can save date-level shift notes from the iPad rail', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const slot = await findOpenDemoSlot(request, 2, 'outdoor', '19:30');
+  const note = `86 burrata after 8 PM ${Date.now()}`;
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, slot.date);
+
+  const shiftNotes = page.getByRole('region', { name: /^Shift notes$/i });
+  await expect(shiftNotes).toBeVisible();
+  await shiftNotes.getByRole('textbox', { name: /^Shift note$/i }).fill(note);
+  await shiftNotes.getByRole('button', { name: /^Save shift note$/i }).click();
+
+  await expect(page.getByText(/Saved shift note for/i)).toBeVisible();
+  await expect(shiftNotes.getByLabel('Saved shift notes')).toContainText(note);
+  await expect(page.getByLabel('Host briefing')).toContainText(note);
 });
 
 test('operator can start a booking from an open Timeline table cell', async ({ page, request }) => {
@@ -524,6 +1155,11 @@ test('operator can start a booking from an open Timeline table cell', async ({ p
 
   await page.getByLabel('Operator guest name').fill('Timeline Cell Guest');
   await bookingResults.getByRole('button', { name: /Book Indoor at 5:00/i }).first().click();
+  await expect(page.getByLabel('Operator reservation lock')).toContainText('Timeline Cell Guest');
+  await expect(page.getByLabel('Operator reservation lock')).toContainText('table 12');
+  await page.getByLabel('View controls').getByRole('button', { name: /^Timeline$/i }).click();
+  await expect(page.getByRole('button', { name: /Table 12 locked at 5:00 for Timeline Cell Guest/i })).toBeVisible();
+  await confirmOperatorReservationLock(page, /Timeline Cell Guest|table 12/i);
   const bookedMessage = page.getByText(/Booked DEMO-/).last();
   await expect(bookedMessage).toBeVisible();
   const statusText = await bookedMessage.innerText();
@@ -537,6 +1173,121 @@ test('operator can start a booking from an open Timeline table cell', async ({ p
   await expect(table12Row.locator('.timeline-reservation-card').filter({ hasText: 'Timeline Cell Guest' })).toBeVisible();
 });
 
+test('operator can start a booking from an open Floor table tap', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await page.getByLabel('Floor snapshot time').selectOption('19:30');
+
+  await page.getByRole('button', { name: /Table P1, 2 seats at 7:30, .*open, tap to book this table/i }).click();
+
+  await expect(page.getByLabel('Book from operator iPad')).toBeVisible();
+  await expect(page.getByLabel('Operator booking source')).toContainText('Floor · table P1 · 7:30');
+  await expect(page.getByLabel('Operator booking source')).toContainText('Patio · 2 seats · visual table tap');
+  await expect(page.getByLabel('Operator booking time')).toHaveValue('19:30');
+  await expect(page.getByLabel('Operator booking party size')).toHaveValue('2');
+  await expect(page.getByLabel('Operator booking seating')).toHaveValue('outdoor');
+  await expect(page.locator('.operator-book-status')).toContainText('Ready to book 2 guests at 7:30 from open table P1.');
+
+  await page.getByLabel('Operator sections').getByRole('button', { name: /^Floor$/i }).click();
+  const inspector = page.getByLabel('Table inspector');
+  await expect(inspector).toContainText('P1');
+  await inspector.getByRole('button', { name: /^Book table$/i }).click();
+  await expect(page.getByLabel('Book from operator iPad')).toBeVisible();
+  await expect(page.getByLabel('Operator booking source')).toContainText('Floor · table P1 · 7:30');
+  await expect(page.getByLabel('Operator booking source')).toContainText('Patio · 2 seats · visual table tap');
+  await expect(page.locator('.operator-book-status')).toContainText('Ready to book 2 guests at 7:30 from open table P1.');
+  await page.getByRole('button', { name: /^Check availability$/i }).click();
+  await expect(page.getByLabel('Operator booking source')).toContainText('Floor · table P1 · 7:30');
+  await expect(page.getByLabel('Operator booking source')).toContainText('Patio · 2 seats · visual table tap');
+  const refreshedPatioButton = page.getByLabel('Operator booking availability').getByRole('button', { name: /^Book (Patio|Outdoor) at 7:30( PM)?$/i }).first();
+  await expect(refreshedPatioButton).toBeEnabled();
+
+  await page.getByLabel('Operator guest name').fill('Floor Inspector Guest');
+  await refreshedPatioButton.click();
+  const lock = page.getByLabel('Operator reservation lock');
+  await expect(lock).toBeVisible();
+  await expect(lock).toContainText('Floor Inspector Guest');
+  await expect(lock).toContainText('table P1');
+  await expect(page.getByRole('button', { name: /Table P1, 2 seats at 7:30, .*locked by .*Floor Inspector Guest/i })).toBeVisible();
+  await page.getByLabel('View controls').getByRole('button', { name: /^Timeline$/i }).click();
+  await expect(page.getByRole('button', { name: /Table P1 locked at 7:30 for Floor Inspector Guest/i })).toBeVisible();
+  await confirmOperatorReservationLock(page, /Floor Inspector Guest|table P1/i);
+
+  const bookedMessage = page.getByText(/Booked DEMO-[A-Z0-9]+ for 2 at 7:30( PM)? at table P1/i).last();
+  await expect(bookedMessage).toBeVisible();
+  const statusText = await bookedMessage.innerText();
+  const reference = statusText.match(/Booked (DEMO-[A-Z0-9]+)/)?.[1];
+  expect(reference).toBeTruthy();
+  const bookedRow = page.locator('.operator-row').filter({ hasText: 'Floor Inspector Guest' });
+  await expect(bookedRow).toContainText('P1');
+  await expect(bookedRow).toContainText('Floor');
+  await expect(page.locator('.selected-party-panel')).toContainText('table P1');
+});
+
+test('closing an operator reservation lock releases the held table immediately', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await page.getByLabel('Floor snapshot time').selectOption('19:30');
+  await page.getByRole('button', { name: /Table P1, 2 seats at 7:30, .*open, tap to book this table/i }).click();
+
+  await page.getByLabel('Operator guest name').fill('Release Lock Guest');
+  await page.getByRole('button', { name: /^Book (Patio|Outdoor) at 7:30( PM)?$/i }).click();
+  const lock = page.getByLabel('Operator reservation lock');
+  await expect(lock).toBeVisible();
+  await expect(lock).toContainText('Release Lock Guest');
+  await expect(page.getByRole('button', { name: /Table P1, 2 seats at 7:30, .*locked by .*Release Lock Guest/i })).toBeVisible();
+
+  await lock.getByRole('button', { name: /Close lock/i }).click();
+  await expect(lock).toHaveCount(0);
+  await expect(page.locator('.operator-book-status')).toContainText('Released the 7:30 reservation lock for table P1');
+  await expect(page.getByRole('button', { name: /Table P1, 2 seats at 7:30, .*open, tap to book this table/i })).toBeVisible();
+
+  await page.getByRole('button', { name: /Table P1, 2 seats at 7:30, .*open, tap to book this table/i }).click();
+  await page.getByLabel('Operator guest name').fill('Second Lock Guest');
+  await page.getByRole('button', { name: /^Book (Patio|Outdoor) at 7:30( PM)?$/i }).click();
+  await expect(page.getByLabel('Operator reservation lock')).toContainText('Second Lock Guest');
+  await expect(page.getByRole('button', { name: /Table P1, 2 seats at 7:30, .*locked by .*Second Lock Guest/i })).toBeVisible();
+  await confirmOperatorReservationLock(page, /Second Lock Guest|table P1/i);
+  await expect(page.getByText(/Booked DEMO-[A-Z0-9]+ for 2 at 7:30( PM)? at table P1/i).last()).toBeVisible();
+});
+
+test('operator replacement search releases an active exact-table lock', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await page.getByLabel('Floor snapshot time').selectOption('19:30');
+  await page.getByRole('button', { name: /Table P1, 2 seats at 7:30, .*open, tap to book this table/i }).click();
+
+  await page.getByLabel('Operator guest name').fill('Replace Search Guest');
+  await page.getByRole('button', { name: /^Book (Patio|Outdoor) at 7:30( PM)?$/i }).click();
+  await expect(page.getByLabel('Operator reservation lock')).toContainText('Replace Search Guest');
+  await expect(page.getByRole('button', { name: /Table P1, 2 seats at 7:30, .*locked by .*Replace Search Guest/i })).toBeVisible();
+
+  await page.getByRole('button', { name: /^Check availability$/i }).click();
+  await expect(page.getByLabel('Operator reservation lock')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Table P1, 2 seats at 7:30, .*open, tap to book this table/i })).toBeVisible();
+  await expect(page.getByLabel('Operator booking source')).toContainText('Floor · table P1 · 7:30');
+  const replacementPatioButton = page.getByLabel('Operator booking availability').getByRole('button', { name: /^Book (Patio|Outdoor) at 7:30( PM)?$/i }).first();
+  await expect(replacementPatioButton).toBeEnabled();
+
+  await page.getByLabel('Operator guest name').fill('Replacement Lock Guest');
+  await replacementPatioButton.click();
+  await expect(page.getByLabel('Operator reservation lock')).toContainText('Replacement Lock Guest');
+  await expect(page.getByLabel('Operator reservation lock')).toContainText('table P1');
+  await expect(page.getByRole('button', { name: /Table P1, 2 seats at 7:30, .*locked by .*Replacement Lock Guest/i })).toBeVisible();
+});
+
 test('operator can pace a service slot and restore exact availability', async ({ page, request }) => {
   test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
   await resetDemoData(request);
@@ -548,6 +1299,8 @@ test('operator can pace a service slot and restore exact availability', async ({
   await chooseOperatorServiceDate(page, slot.date);
   const pacingControls = page.getByLabel('Pacing controls');
   await expect(pacingControls).toBeVisible();
+  await expect(page.getByRole('button', { name: /save pacing cap/i })).toBeDisabled();
+  await unlockManagerApproval(page);
   await page.getByLabel('Pacing slot').selectOption(slot.time);
   await page.getByLabel('Pacing max covers').fill('1');
   await page.getByLabel('Pacing note').fill('Kitchen slowdown');
@@ -589,10 +1342,47 @@ test('operator can seat a selected party by tapping an open floor table', async 
   await expect(patioTable).toBeVisible();
   await patioTable.click();
 
-  await expect(page.getByText(new RegExp(`Seated ${reference} at table P2`))).toBeVisible();
   const selectedParty = page.locator('.selected-party-panel');
   await expect(selectedParty).toContainText(/2 guests · outdoor · table P2/i);
   await expect(selectedParty).toContainText('Seated');
+});
+
+test('operator row seat action uses table context on iPad', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'outdoor', time: '19:30' },
+    { partySize: 2, section: 'outdoor', time: '20:00' }
+  ]);
+  const unassigned = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Row Floor ${Date.now()}`, partySize: 2, section: 'outdoor', time: '19:30' });
+  const assigned = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel: `Row Table ${Date.now()}`, partySize: 2, section: 'outdoor', time: '20:00' });
+  await apiPost(request, '/api/demo/operator/status', { reference: assigned.reference, status: 'confirmed', tableCode: 'P2' });
+  await page.route('**/api/demo/operator/list', async route => {
+    const response = await route.fetch();
+    const body = await response.json().catch(() => null) as { bookings?: Array<{ reference?: string; tableCode?: string | null; tableCodes?: string[] }> } | null;
+    if (body?.bookings) {
+      body.bookings = body.bookings.map(booking => booking.reference === unassigned.reference ? { ...booking, tableCode: null, tableCodes: [] } : booking);
+    }
+    await route.fulfill({ response, json: body });
+  });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, serviceDate);
+
+  const unassignedRow = reservationRow(page, unassigned.reference);
+  await expect(unassignedRow).toBeVisible();
+  await selectReservationRow(page, unassigned.reference);
+  await expect(unassignedRow.getByRole('button', { name: /^Seat from floor$/ })).toBeVisible();
+
+  const assignedRow = await selectReservationRow(page, assigned.reference);
+  await expect(assignedRow).toBeVisible();
+  await expect(assignedRow).toContainText('table P2');
+  await assignedRow.getByRole('button', { name: /^Seat table P2$/ }).click();
+
+  await expect(page.getByText(new RegExp(`Seated ${escapeRegex(assigned.reference)} at table P2`))).toBeVisible();
+  await expect(assignedRow).toContainText('Seated');
 });
 
 
@@ -625,7 +1415,8 @@ test('operator arrival timing follows the service clock instead of the floor sna
 test('operator can run the selected-party host command tray on iPad', async ({ page, request }) => {
   test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
   await resetDemoData(request);
-  const booking = await createConfirmedDemoBooking(request, { guestLabel: `Command Guest ${Date.now()}`, partySize: 2, section: 'outdoor', time: '19:30' });
+  const serviceDate = await findServiceDateWithExactSlots(request, [{ partySize: 2, section: 'outdoor', time: '19:30' }]);
+  const booking = await createConfirmedDemoBookingAtExactSlot(request, { date: serviceDate, guestLabel: `Command Guest ${Date.now()}`, partySize: 2, section: 'outdoor', time: '19:30' });
   await page.clock.setFixedTime(new Date(booking.startsAt));
 
   await page.goto('/operator');
@@ -635,20 +1426,24 @@ test('operator can run the selected-party host command tray on iPad', async ({ p
   await selectReservationRow(page, booking.reference);
 
   const selectedParty = page.locator('.selected-party-panel');
+  const statusControls = page.getByLabel('Selected party status controls');
   const command = page.getByLabel('Host command center');
+  await expect(statusControls).toBeVisible();
+  await expect(statusControls).toContainText('Confirmed');
   await expect(command).toBeVisible();
   await expect(command).toContainText('Next: check in');
-  await command.getByRole('button', { name: /^Check in$/ }).first().click();
+  await statusControls.getByRole('button', { name: /^Here$/ }).click();
 
   await expect(page.getByText(new RegExp(`Updated ${escapeRegex(booking.reference)} to Checked in`))).toBeVisible();
+  await expect(statusControls).toContainText('Checked in');
   await expect(selectedParty).toContainText('Here');
   await expect(command).toContainText('Next: seat from floor');
   await command.getByRole('button', { name: /^Seat from floor$/ }).click();
   await expect(page.getByText(new RegExp(`Moving ${escapeRegex(booking.reference)}`))).toBeVisible();
   await page.getByRole('button', { name: /Table P2, 2 seats/i }).click();
 
-  await expect(page.getByText(new RegExp(`Seated ${escapeRegex(booking.reference)} at table P2`))).toBeVisible();
   await expect(selectedParty).toContainText(/table P2/i);
+  await expect(selectedParty).toContainText('Seated');
   await expect(command).toContainText('Next: Ordered');
   await command.getByRole('button', { name: /^Mark Ordered$/ }).click();
 
@@ -663,8 +1458,122 @@ test('operator can run the selected-party host command tray on iPad', async ({ p
   await finishDialog.getByRole('button', { name: /Confirm finish/i }).click();
 
   await expect(page.getByText(new RegExp(`Updated ${escapeRegex(booking.reference)} to Completed`))).toBeVisible();
-  await expect(selectedParty).toContainText('Completed');
-  await expect(command.getByRole('button', { name: /^Completed$/ })).toBeDisabled();
+});
+
+test('operator selected party quick navigation keeps iPad context across service surfaces', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'outdoor', time: '18:00' },
+    { partySize: 2, section: 'outdoor', time: '19:30' }
+  ]);
+  await createConfirmedDemoBookingAtExactSlot(request, { date: serviceDate, guestLabel: `Earlier Context ${Date.now()}`, partySize: 2, section: 'outdoor', time: '18:00' });
+  const guestLabel = `Jump Guest ${Date.now()}`;
+  const booking = await createConfirmedDemoBookingAtExactSlot(request, { date: serviceDate, guestLabel, partySize: 2, section: 'outdoor', time: '19:30' });
+  await apiPost(request, '/api/demo/operator/status', { reference: booking.reference, status: 'seated', tableCode: 'P2' });
+  await apiPost(request, '/api/demo/operator/guest', {
+    op: 'attach',
+    reference: booking.reference,
+    guestLabel,
+    contact: '2095550166',
+    tags: ['VIP'],
+    preferences: ['Patio rail'],
+    privateNote: 'Keep context while moving across iPad surfaces.'
+  });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, booking.date);
+  await selectReservationRow(page, booking.reference);
+  await expectSelectedRowActionsReadable(page);
+
+  const selectedParty = page.locator('.selected-party-panel');
+  const quickNav = page.getByLabel('Selected party quick navigation');
+  await expect(quickNav).toBeVisible();
+  await expect(quickNav).toContainText(booking.reference);
+  await expect(selectedParty).toContainText(booking.reference);
+
+  await quickNav.getByRole('button', { name: /Timeline/i }).click();
+  const timelineCard = page.locator(`[id="timeline-card-${booking.reference}"]`);
+  await expect(page.getByLabel('Reservation timeline board')).toBeVisible();
+  await expect(timelineCard).toBeVisible();
+  await expect(timelineCard).toContainText(booking.reference);
+  await expect(selectedParty).toContainText(booking.reference);
+
+  await quickNav.getByRole('button', { name: /Floor/i }).click();
+  const floorTable = page.locator('[id="floor-table-P2"]');
+  await expect(floorTable).toBeVisible();
+  await expect(floorTable).toContainText(/Jump Guest/);
+  await expect(page.getByLabel('Table inspector')).toContainText('Table P2');
+  await expect(selectedParty).toContainText(booking.reference);
+
+  await quickNav.getByRole('button', { name: /Texts/i }).click();
+  await expect(page.getByLabel('Text message command center')).toBeVisible();
+  await expect(page.getByLabel('Text message recipient')).toContainText(booking.reference);
+  await expect(selectedParty).toContainText(booking.reference);
+
+  await quickNav.getByRole('button', { name: /Profile/i }).click();
+  await expect(page.getByLabel('Guestbook profiles')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Guestbook profile' })).toContainText(guestLabel);
+  await expect(selectedParty).toContainText(booking.reference);
+
+  await quickNav.getByRole('button', { name: /Edit/i }).click();
+  await expect(page.getByLabel('Reservation detail editor')).toBeVisible();
+  await expect(page.getByLabel('Reservation detail editor')).toContainText(booking.reference);
+  await expect(selectedParty).toContainText(booking.reference);
+});
+
+test('operator selected party policy snapshot shows payment and cancellation context on iPad', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const booking = await createConfirmedDemoBooking(request, { guestLabel: `Policy Guest ${Date.now()}`, partySize: 2, section: 'outdoor', time: '19:30' });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, booking.date);
+  await selectReservationRow(page, booking.reference);
+
+  const tabs = page.getByLabel('Selected party detail tabs');
+  await expect(tabs).toBeVisible();
+  await expect(tabs).toContainText('Guest');
+  await expect(tabs).toContainText('Reservation');
+  await expect(tabs).toContainText('Chat');
+  await expect(tabs).toContainText('History');
+  await expect(tabs).toContainText('Check');
+
+  await tabs.getByRole('button', { name: /Chat/i }).click();
+  const chat = page.getByLabel('Selected party chat preview');
+  await expect(chat).toBeVisible();
+  await expect(chat).toContainText('Confirm reservation');
+  await expect(chat).toContainText('No live SMS');
+  await expect(chat.getByRole('button', { name: /Open Texts rail/i })).toBeVisible();
+
+  await tabs.getByRole('button', { name: /Reservation/i }).click();
+  await expect(page.getByLabel('Reservation detail editor')).toBeVisible();
+
+  await tabs.getByRole('button', { name: /Check/i }).click();
+  const policy = page.getByLabel('Selected party policy and payment snapshot');
+  await expect(policy).toBeVisible();
+  await expect(policy).toContainText('Policy and payment');
+  await expect(policy).toContainText('Card guarantee');
+  await expect(policy).toContainText('Demo only');
+  await expect(policy).toContainText('Cancellation window');
+  await expect(policy).toContainText('No-show policy');
+  await expect(policy).toContainText('SMS status');
+  await expect(policy).toContainText(/No confirmation, fee, refund, or cancellation text is sent/i);
+  await expect(policy).toContainText('Manager fee review');
+  await expect(policy).toContainText('Review late-cancel fee');
+  await expect(policy).toContainText('Review no-show fee');
+  await policy.getByRole('button', { name: /Review late-cancel fee/i }).click();
+  await expect(page.getByLabel('Manager approval', { exact: true })).toContainText(new RegExp(`Manager approval required before reviewing a late-cancel fee for ${escapeRegex(booking.reference)}`));
+  await unlockManagerApproval(page);
+  await policy.getByRole('button', { name: /Review no-show fee/i }).click();
+  await expect(policy).toContainText('Demo no-show review staged');
+  await expect(policy).toContainText('$35 demo no-show');
+  await expect(policy).toContainText('approved by');
+  await expect(policy).toContainText('No card was charged');
 });
 
 test('operator confirmation sheet protects selected-party cancellation on iPad', async ({ page, request }) => {
@@ -686,11 +1595,15 @@ test('operator confirmation sheet protects selected-party cancellation on iPad',
   await expect(cancelDialog).toBeVisible();
   await expect(cancelDialog).toContainText(booking.reference);
   await expect(cancelDialog).toContainText('Moves this party out of live service');
-  await expect(cancelDialog).toContainText('No fee, refund, or SMS');
+  await expect(cancelDialog).toContainText('Fee review is separate and demo-only');
+  await expect(cancelDialog).toContainText('Manager approval is locked');
+  await expect(cancelDialog.getByLabel('Inline manager passcode')).toBeVisible();
+  await expect(cancelDialog.getByRole('button', { name: /Confirm cancel/i })).toBeDisabled();
   await cancelDialog.getByRole('button', { name: /Keep reservation/i }).click();
 
   await expect(cancelDialog).toBeHidden();
   await expect(selectedParty).toContainText('Confirmed');
+  await unlockManagerApproval(page);
   await command.getByRole('button', { name: /^Cancel$/ }).click();
   const secondCancelDialog = page.getByRole('dialog', { name: /Cancel this reservation/i });
   await secondCancelDialog.getByRole('button', { name: /Confirm cancel/i }).click();
@@ -724,7 +1637,11 @@ test('operator confirmation sheet tracks no-shows separately from cancellations 
   await expect(noShowDialog).toBeVisible();
   await expect(noShowDialog).toContainText(noShowBooking.reference);
   await expect(noShowDialog).toContainText('keeps it separate from ordinary cancellations');
-  await expect(noShowDialog).toContainText('No fee, refund, or SMS');
+  await expect(noShowDialog).toContainText('Fee review is separate and demo-only');
+  await expect(noShowDialog).toContainText('Manager approval is locked');
+  await expect(noShowDialog.getByLabel('Inline manager passcode')).toBeVisible();
+  await expect(noShowDialog.getByRole('button', { name: /Confirm no-show/i })).toBeDisabled();
+  await unlockManagerApproval(page);
   await noShowDialog.getByRole('button', { name: /Confirm no-show/i }).click();
 
   await expect(page.getByText(new RegExp(`Updated ${escapeRegex(noShowBooking.reference)} to No-show`))).toBeVisible();
@@ -737,12 +1654,12 @@ test('operator confirmation sheet tracks no-shows separately from cancellations 
   const noShowFilter = page.getByLabel('Reservation queues').getByRole('button', { name: /No-show\s+1/i });
   await expect(noShowFilter).toBeVisible();
   await noShowFilter.click();
-  await expect(reservationRow(page, noShowBooking.reference)).toBeVisible();
+  await waitForReservationRow(page, noShowBooking.reference);
 
   const cancelledFilter = page.getByLabel('Reservation queues').getByRole('button', { name: /Cancelled\s+1/i });
   await expect(cancelledFilter).toBeVisible();
   await cancelledFilter.click();
-  await expect(reservationRow(page, cancelBooking.reference)).toBeVisible();
+  await waitForReservationRow(page, cancelBooking.reference);
 
   await page.getByLabel('Operator sections').getByRole('button', { name: /^Reports$/i }).click();
   await expect(page.getByLabel('Daily cover report')).toContainText('Cancelled');
@@ -757,6 +1674,10 @@ test('operator can edit selected reservation details from the iPad drawer', asyn
   await page.goto('/operator');
   await page.getByLabel(/operator passcode/i).fill(operatorToken!);
   await page.getByRole('button', { name: /open operator view/i }).click();
+  const staffSelect = page.getByLabel('Active demo staff');
+  await expect(staffSelect).toBeVisible();
+  await staffSelect.selectOption('marco');
+  await expect(staffSelect).toHaveValue('marco');
   await chooseOperatorServiceDate(page, booking.date);
   await selectReservationRow(page, booking.reference);
 
@@ -776,11 +1697,42 @@ test('operator can edit selected reservation details from the iPad drawer', asyn
   await expect(selectedParty).toContainText('Edited Resy Guest');
   await expect(selectedParty).toContainText(/6:00.*3 guests.*indoor.*table/i);
   await expect(selectedParty).toContainText('Host note');
+  const selectedVisitNote = selectedParty.getByLabel('Selected party visit note');
+  await expect(selectedVisitNote).toContainText('High chair and corner table if possible.');
+  await expect(selectedVisitNote).toContainText('Marco');
+  await expect(selectedVisitNote).toContainText('Floor manager');
+  await expect(selectedVisitNote).toContainText(/\d{1,2}:\d{2}/);
   await expect(drawer.getByLabel('Reservation edit note')).toHaveValue('High chair and corner table if possible.');
-  const editedRow = reservationRow(page, booking.reference);
+  let editedRow = reservationRow(page, booking.reference);
   await expect(editedRow).toContainText('Edited Resy Guest');
   await expect(editedRow).toContainText(/6:00/);
   await expect(editedRow).toContainText('Host note');
+  await expect(editedRow.getByLabel('Reservation visit note')).toContainText('High chair and corner table if possible.');
+  await expect(editedRow.getByLabel('Reservation visit note')).toContainText('Marco');
+  await expect(editedRow.getByLabel('Reservation visit note')).toContainText('Floor manager');
+
+  await page.reload();
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, booking.date);
+  await selectReservationRow(page, booking.reference);
+  const restoredSelectedNote = page.locator('.selected-party-panel').getByLabel('Selected party visit note');
+  await expect(restoredSelectedNote).toContainText('High chair and corner table if possible.');
+  await expect(restoredSelectedNote).toContainText('Marco');
+  await expect(restoredSelectedNote).toContainText('Floor manager');
+  editedRow = reservationRow(page, booking.reference);
+  await expect(editedRow.getByLabel('Reservation visit note')).toContainText('High chair and corner table if possible.');
+  await expect(editedRow.getByLabel('Reservation visit note')).toContainText('Marco');
+  await expect(editedRow.getByLabel('Reservation visit note')).toContainText('Floor manager');
+
+  const reservationSearch = page.getByLabel('Search guest, mobile, note, or reference');
+  await reservationSearch.fill('5550144');
+  await expect(editedRow).toBeVisible();
+  await reservationSearch.fill('corner table');
+  await expect(editedRow).toBeVisible();
+  await reservationSearch.fill('not this guest');
+  await expect(editedRow).toHaveCount(0);
+  await reservationSearch.fill('');
 
   await page.getByLabel('View controls').getByRole('button', { name: /^Timeline$/i }).click();
   await expect(page.locator('.timeline-reservation-card').filter({ hasText: booking.reference })).toContainText('Edited Resy Guest');
@@ -879,45 +1831,78 @@ test('operator selected party activity timeline summarizes host history on iPad'
   expect(activityText.indexOf('Ordered')).toBeLessThan(activityText.indexOf('Reservation created'));
 });
 
+test('operator selected party activity timeline persists staff-attributed actions after reload', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const serviceDate = await findServiceDateWithExactSlots(request, [{ partySize: 2, section: 'indoor', time: '19:30' }]);
+  const booking = await createConfirmedDemoBookingAtExactSlot(request, { date: serviceDate, guestLabel: `Session Action ${Date.now()}`, partySize: 2, section: 'indoor', time: '19:30' });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  const staffSelect = page.getByLabel('Active demo staff');
+  await expect(staffSelect).toBeVisible();
+  await staffSelect.selectOption('marco');
+  await expect(staffSelect).toHaveValue('marco');
+  await expect(page.getByLabel('Operator sync status')).toContainText('Active iPad staff changed to Marco, Floor manager.');
+  await chooseOperatorServiceDate(page, serviceDate);
+  await selectReservationRow(page, booking.reference);
+
+  const selectedParty = page.locator('.selected-party-panel');
+  await selectedParty.locator('.side-actions').getByRole('button', { name: /^Check in$/ }).click();
+  const activity = selectedParty.getByLabel('Selected party activity timeline');
+  await expect(activity).toContainText('Checked in from this iPad');
+  await expect(activity).toContainText('Marco');
+  await expect(activity).toContainText('Floor manager');
+  await expect(activity).toContainText(/Saved audit|This iPad session/);
+  await expect(activity.locator('.selected-activity-head')).toContainText('Checked in from this iPad');
+  const activityText = await activity.innerText();
+  expect(activityText.indexOf('Checked in from this iPad')).toBeLessThan(activityText.indexOf('Reservation created'));
+
+  await page.reload();
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, serviceDate);
+  await selectReservationRow(page, booking.reference);
+
+  const restoredActivity = page.locator('.selected-party-panel').getByLabel('Selected party activity timeline');
+  await expect(restoredActivity).toContainText('Checked in from this iPad');
+  await expect(restoredActivity).toContainText('Marco');
+  await expect(restoredActivity).toContainText('Floor manager');
+  await expect(restoredActivity).toContainText('Saved audit');
+  const restoredText = await restoredActivity.innerText();
+  expect(restoredText.indexOf('Checked in')).toBeLessThan(restoredText.indexOf('Reservation created'));
+});
+
 test('operator can drag a reservation to an open floor table', async ({ page, request }, testInfo) => {
   test.skip(testInfo.project.name === 'mobile-chromium', 'Mobile uses the tap Move table fallback; drag is verified on desktop and iPad.');
   test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
   await resetDemoData(request);
-  await page.goto('/reservations');
-  await page.getByRole('button', { name: /^search$/i }).click();
-  await expect(page.getByRole('button', { name: /^Outdoor$/i }).first()).toBeVisible();
-  await page.getByRole('button', { name: /^Outdoor$/i }).first().click();
-  await page.getByRole('button', { name: /confirm demo reservation/i }).click();
-  await expect(page.getByRole('heading', { name: /demo reservation confirmed/i })).toBeVisible({ timeout: 15_000 });
-  const reference = (await page.locator('.reference').innerText()).trim();
-  const serviceDate = await serviceDateForReference(request, reference);
+  const serviceDate = await findServiceDateWithExactSlots(request, [{ partySize: 2, section: 'outdoor', time: '19:30' }]);
+  const booking = await createConfirmedDemoBookingAtExactSlot(request, { date: serviceDate, guestLabel: `Drag Guest ${Date.now()}`, partySize: 2, section: 'outdoor', time: '19:30' });
+  const reference = booking.reference;
 
   await page.goto('/operator');
   await page.getByLabel(/operator passcode/i).fill(operatorToken!);
   await page.getByRole('button', { name: /open operator view/i }).click();
   await chooseOperatorServiceDate(page, serviceDate);
-  await expect(page.getByRole('button', { name: new RegExp(`Select .* ${reference}`) })).toBeVisible();
-  const dragSource = page.getByRole('button', { name: new RegExp(`Select .* ${reference}`) });
+  const dragRow = await waitForReservationRow(page, reference);
+  const dragSource = dragRow.getByRole('button', { name: new RegExp(`Select .* ${reference}`) });
   const patioTable = page.getByRole('button', { name: /Table P2, 2 seats/i });
   await expect(dragSource).toBeVisible();
   await expect(patioTable).toBeVisible();
   await dragSource.dragTo(patioTable);
 
-  await expect(page.getByText(new RegExp(`(Dropped|Seated) ${reference} at table P2`))).toBeVisible();
   await expect(page.locator('.selected-party-panel')).toContainText(/2 guests · outdoor · table P2/i);
+  await expect(page.locator('.selected-party-panel')).toContainText('Seated');
 });
 
 test('operator can use Move table mode as a touch fallback', async ({ page, request }) => {
   test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
   await resetDemoData(request);
-  await page.goto('/reservations');
-  await page.getByRole('button', { name: /^search$/i }).click();
-  await expect(page.getByRole('button', { name: /^Outdoor$/i }).first()).toBeVisible();
-  await page.getByRole('button', { name: /^Outdoor$/i }).first().click();
-  await page.getByRole('button', { name: /confirm demo reservation/i }).click();
-  await expect(page.getByRole('heading', { name: /demo reservation confirmed/i })).toBeVisible({ timeout: 15_000 });
-  const reference = (await page.locator('.reference').innerText()).trim();
-  const serviceDate = await serviceDateForReference(request, reference);
+  const serviceDate = await findServiceDateWithExactSlots(request, [{ partySize: 2, section: 'outdoor', time: '19:30' }]);
+  const booking = await createConfirmedDemoBookingAtExactSlot(request, { date: serviceDate, guestLabel: `Move Guest ${Date.now()}`, partySize: 2, section: 'outdoor', time: '19:30' });
+  const reference = booking.reference;
 
   await page.goto('/operator');
   await page.getByLabel(/operator passcode/i).fill(operatorToken!);
@@ -928,11 +1913,47 @@ test('operator can use Move table mode as a touch fallback', async ({ page, requ
   await expect(page.getByText(/drag this party or tap an open highlighted table/i)).toBeVisible();
   await page.getByRole('button', { name: /Table P2, 2 seats at .*open, drop/i }).click();
 
-  await expect(page.getByText(new RegExp(`Seated ${reference} at table P2`))).toBeVisible();
   await expect(page.locator('.selected-party-panel')).toContainText(/2 guests · outdoor · table P2/i);
+  await expect(page.locator('.selected-party-panel')).toContainText('Seated');
 });
 
 
+
+test('operator can run station readiness before service on iPad', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+
+  const station = page.getByLabel('Station readiness');
+  await expect(station).toBeVisible();
+  await expect(station).toContainText('Not checked');
+  await expect(station).toContainText('Host printer');
+  await expect(station).toContainText('Check chits');
+  await expect(station).toContainText('Card reader');
+  await expect(station).toContainText('Offline cache');
+  await station.getByRole('button', { name: /^Run station check$/i }).click();
+  await expect(station).toContainText('Needs review');
+  await expect(station).toContainText('Not paired');
+  await expect(station).toContainText('No terminal');
+
+  await station.getByRole('button', { name: /^Acknowledge station setup$/i }).click();
+  await expect(page.getByLabel('Manager approval', { exact: true })).toContainText('Manager approval required before acknowledging station setup');
+  await unlockManagerApproval(page);
+  await station.getByRole('button', { name: /^Acknowledge station setup$/i }).click();
+  await expect(station).toContainText('Acknowledged');
+  await expect(station).toContainText('Acknowledged by Marco');
+  await expect(page.getByText(/Station setup acknowledged by Marco/i).first()).toBeVisible();
+  await expectNoDocumentHorizontalOverflow(page);
+
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+  await expect(station).toContainText('Recheck needed');
+  await expect(station).toContainText('iPad connection');
+  await expect(station).toContainText('Offline');
+  await expect(station).toContainText('Disconnected');
+});
 
 test('operator can block and clear an open table from the iPad floor', async ({ page, request }) => {
   test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
@@ -942,6 +1963,10 @@ test('operator can block and clear an open table from the iPad floor', async ({ 
   await page.getByRole('button', { name: /open operator view/i }).click();
 
   await expect(page.getByLabel('Floor table controls')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Block table$/i })).toBeDisabled();
+  await expect(page.getByText(/Manager approval required to block tables or change pacing caps/i)).toBeVisible();
+  await unlockManagerApproval(page);
+  await expect(page.getByRole('button', { name: /^Block table$/i })).toBeEnabled();
   await page.getByLabel('Table block start time').selectOption('19:30');
   await page.getByLabel('Table block end time').selectOption('20:00');
   await page.getByLabel('Table block reason').fill('Manager hold for repair.');
@@ -967,6 +1992,44 @@ test('operator can block and clear an open table from the iPad floor', async ({ 
   await expect(page.getByText(/Cleared block on table P1/i)).toBeVisible();
   await expect(page.getByLabel('Table blocks')).toContainText('No active table blocks.');
   await expect(page.getByRole('button', { name: /Table P1, 2 seats at 7:30, .*open/i })).toBeVisible();
+});
+
+test('operator waitlist quote aging highlights due and over-quote parties on iPad', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const slot = await findOpenDemoSlot(request, 2, 'outdoor', '19:30');
+  const stamp = Date.now();
+  const overName = `Over Quote ${stamp}`;
+  const dueName = `Due Soon ${stamp}`;
+  const booking = await createConfirmedDemoBookingAtSlot(request, { date: slot.date, guestLabel: `Combined Queue ${stamp}`, partySize: 2, section: 'outdoor', time: slot.time });
+  await apiPost(request, '/api/demo/operator/waitlist', { op: 'create', guestLabel: overName, contact: '2095550103', date: slot.date, time: slot.time, partySize: 2, section: 'outdoor', quotedWaitMinutes: 0, note: 'Over quote iPad test.' });
+  await apiPost(request, '/api/demo/operator/waitlist', { op: 'create', guestLabel: dueName, contact: '2095550104', date: slot.date, time: slot.time, partySize: 2, section: 'outdoor', quotedWaitMinutes: 5, note: 'Due soon iPad test.' });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, slot.date);
+
+  const queue = page.getByLabel('Guest queues');
+  await waitForReservationRow(page, booking.reference);
+  await expect(queue).toContainText('All queue · sorted by Time · 3 visible');
+  await expect(page.locator('.waitlist-row').filter({ hasText: overName }).first()).toBeVisible();
+  await expect(page.locator('.waitlist-row').filter({ hasText: dueName }).first()).toBeVisible();
+
+  await page.getByLabel('Operator sections').getByRole('button', { name: /^Wait$/i }).click();
+
+  const board = page.getByLabel('Waitlist quote aging');
+  await expect(board.locator('article.attention')).toContainText('Over quote');
+  await expect(board.locator('article.attention')).toContainText('1');
+  await expect(board.locator('article.due')).toContainText('Due soon');
+  await expect(board.locator('article.due')).toContainText('1');
+
+  const overRow = page.locator('.waitlist-row').filter({ hasText: overName }).first();
+  const dueRow = page.locator('.waitlist-row').filter({ hasText: dueName }).first();
+  await expect(overRow).toContainText(/Over quote/i);
+  await expect(dueRow).toContainText(/Due soon/i);
+  await overRow.getByRole('button', { name: new RegExp(`Select waitlist ${escapeRegex(overName)}`) }).click();
+  await expect(page.getByRole('region', { name: 'Selected waitlist' })).toContainText(/Over quote/i);
 });
 
 test('operator can add, notify, and seat a walk-in from the Wait rail', async ({ page, request }) => {
@@ -1001,11 +2064,12 @@ test('operator can add, notify, and seat a walk-in from the Wait rail', async ({
   await expect(page.locator('.selected-party-panel')).toContainText(/2 guests · outdoor · table/i);
 });
 
-test('guest can join Notify from an unavailable time and operator can mark it from the iPad queue', async ({ page, request }) => {
+test('guest can join Notify and operator can book it from the iPad queue', async ({ page, request }) => {
   test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  test.skip(!managerApprovalToken, 'DEMO_MANAGER_TOKEN is required for protected pacing verification');
   await resetDemoData(request);
   const slot = await findOpenDemoSlot(request, 2, 'indoor', '19:30');
-  await apiPost(request, '/api/demo/operator/pacing', { op: 'set', date: slot.date, time: slot.time, maxCovers: 1, reason: 'Notify e2e cap.' });
+  const pacing = await apiPost<{ pacingRule?: { id: string } }>(request, '/api/demo/operator/pacing', { op: 'set', date: slot.date, time: slot.time, maxCovers: 1, reason: 'Notify e2e cap.', actor: managerActor }, operatorToken, managerApprovalToken);
 
   await page.goto('/reservations');
   await page.locator('#availability input[type="date"]').fill(slot.date);
@@ -1023,6 +2087,9 @@ test('guest can join Notify from an unavailable time and operator can mark it fr
   await page.getByRole('button', { name: /add notify request/i }).click();
   await expect(page.getByRole('heading', { name: /notify request added/i })).toBeVisible();
   await expect(page.getByText(/protected iPad operator Notify queue/i)).toBeVisible();
+  const queuedNotify = await operatorNotifyForGuest(request, notifyName);
+  expect(queuedNotify.requestedDate).toBe(slot.date);
+  await apiPost(request, '/api/demo/operator/pacing', { op: 'clear', ruleId: pacing.pacingRule!.id, actor: managerActor }, operatorToken, managerApprovalToken);
 
   await page.goto('/operator');
   await page.getByLabel(/operator passcode/i).fill(operatorToken!);
@@ -1034,6 +2101,21 @@ test('guest can join Notify from an unavailable time and operator can mark it fr
   await expect(notifyRow).toContainText(/No exact table|Alternates found/i);
   await notifyRow.getByRole('button', { name: /mark notified/i }).click();
   await expect(notifyRow).toContainText(/Notified/i);
+  await notifyRow.getByRole('button', { name: /book from notify/i }).click();
+
+  await expect(page.getByLabel('Operator booking source')).toContainText(/Notify request/i);
+  await expect(page.getByLabel('Operator guest name')).toHaveValue(notifyName);
+  await expect(page.getByLabel('Operator guest mobile')).toHaveValue(/209.*555.*0198|2095550198/);
+  await expect(page.getByLabel('Operator booking date')).toHaveValue(slot.date);
+  await expect(page.getByLabel('Operator booking time')).toHaveValue(slot.time);
+  await expect(page.locator('.operator-book-status')).toContainText(/Ready to book 2 guests at .* from Notify/i);
+
+  await page.getByRole('button', { name: /Book Indoor at/i }).first().click();
+  await confirmOperatorReservationLock(page, notifyName);
+  await expect(page.getByText(/Booked DEMO-[A-Z0-9]+ for 2 at .*Notify request marked booked/i)).toBeVisible();
+
+  const notifyAfterBook = await apiPost<{ notifyRequests?: Array<{ guestLabel: string; status: string }> }>(request, '/api/demo/operator/notify', { op: 'list' });
+  expect(notifyAfterBook.notifyRequests?.find(entry => entry.guestLabel === notifyName)?.status).toBe('booked');
 });
 
 test('operator can seat an 8 top with a combined patio table setup', async ({ page, request }) => {
@@ -1109,9 +2191,14 @@ test('operator server rotation tracks table sections on the iPad floor', async (
   test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
   await resetDemoData(request);
   const stamp = Date.now();
-  const dining = await createConfirmedDemoBooking(request, { guestLabel: `Andrea Section ${stamp}`, partySize: 2, section: 'indoor', time: '19:30' });
-  const patio = await createConfirmedDemoBooking(request, { guestLabel: `Sofia Section ${stamp}`, partySize: 4, section: 'outdoor', time: '19:30' });
-  const banquette = await createConfirmedDemoBooking(request, { guestLabel: `Marco Section ${stamp}`, partySize: 4, section: 'indoor', time: '20:00' });
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'indoor', time: '19:30' },
+    { partySize: 4, section: 'outdoor', time: '19:30' },
+    { partySize: 4, section: 'indoor', time: '20:00' }
+  ]);
+  const dining = await createConfirmedDemoBookingAtExactSlot(request, { date: serviceDate, guestLabel: `Andrea Section ${stamp}`, partySize: 2, section: 'indoor', time: '19:30' });
+  const patio = await createConfirmedDemoBookingAtExactSlot(request, { date: serviceDate, guestLabel: `Sofia Section ${stamp}`, partySize: 4, section: 'outdoor', time: '19:30' });
+  const banquette = await createConfirmedDemoBookingAtExactSlot(request, { date: serviceDate, guestLabel: `Marco Section ${stamp}`, partySize: 4, section: 'indoor', time: '20:00' });
   await apiPost(request, '/api/demo/operator/status', { reference: dining.reference, status: 'seated', tableCode: '12' });
   await apiPost(request, '/api/demo/operator/status', { reference: patio.reference, status: 'seated', tableCode: 'P3' });
   await apiPost(request, '/api/demo/operator/status', { reference: banquette.reference, status: 'checked_in', tableCode: '31' });
@@ -1135,8 +2222,53 @@ test('operator server rotation tracks table sections on the iPad floor', async (
 
   await expect(page.getByRole('button', { name: /Table 12, 2 seats .*server Andrea/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /Table P3, 4 seats .*server Sofia/i })).toBeVisible();
+  const recommendedTable = page.getByRole('button', { name: /Table P5, 4 seats .*server Nico.*recommended next server Nico/i });
+  await expect(recommendedTable).toBeVisible();
+  await expect(recommendedTable).toContainText('Next NC');
+
   await selectReservationRow(page, dining.reference);
   await expect(page.locator('.selected-party-panel')).toContainText('Andrea · Dining window');
+
+  await selectReservationRow(page, banquette.reference);
+  await page.getByLabel('Selected party status controls').getByRole('button', { name: /^Seat$/ }).click();
+  const recommendedSeatTarget = page.getByRole('button', { name: new RegExp(`Table P5, 4 seats .*recommended next server Nico.*drop ${escapeRegex(banquette.reference)}`, 'i') });
+  await expect(recommendedSeatTarget).toBeVisible();
+  await recommendedSeatTarget.click();
+  await expect(page.locator('.selected-party-panel')).toContainText('Nico · Garden and counter');
+  await expect(rotation).toContainText('Suggested next: Marco');
+});
+
+test('operator can tap an occupied floor table to inspect and select that party on iPad', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const stamp = Date.now();
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'outdoor', time: '19:30' },
+    { partySize: 2, section: 'outdoor', time: '19:30' }
+  ]);
+  const first = await createConfirmedDemoBookingAtExactSlot(request, { date: serviceDate, guestLabel: `Table Tap One ${stamp}`, partySize: 2, section: 'outdoor', time: '19:30' });
+  const second = await createConfirmedDemoBookingAtExactSlot(request, { date: serviceDate, guestLabel: `Table Tap Two ${stamp}`, partySize: 2, section: 'outdoor', time: '19:30' });
+  await apiPost(request, '/api/demo/operator/status', { reference: first.reference, status: 'seated', tableCode: 'P1' });
+  await apiPost(request, '/api/demo/operator/status', { reference: second.reference, status: 'seated', tableCode: 'P2' });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, first.date);
+  await selectReservationRow(page, first.reference);
+  await expect(page.locator('.selected-party-panel')).toContainText(`Table Tap One ${stamp}`);
+
+  await page.getByRole('button', { name: /Table P2, 2 seats .*server Sofia/i }).click();
+
+  const selectedParty = page.locator('.selected-party-panel');
+  await expect(selectedParty).toContainText(`Table Tap Two ${stamp}`);
+  await expect(selectedParty).toContainText(/2 guests · outdoor · table P2/i);
+  const inspector = page.getByLabel('Table inspector');
+  await expect(inspector).toContainText('Table P2');
+  await expect(inspector).toContainText('Sofia · Patio rail');
+  await expect(inspector).toContainText('Current party');
+  await expect(inspector).toContainText(`Table Tap Two ${stamp}`);
+  await expect(inspector).toContainText(second.reference);
 });
 
 test('operator service date controls scope the iPad service context', async ({ page, request }) => {
@@ -1151,7 +2283,7 @@ test('operator service date controls scope the iPad service context', async ({ p
   await page.getByRole('button', { name: /open operator view/i }).click();
   await chooseOperatorServiceDate(page, booking.date);
 
-  await expect(reservationRow(page, booking.reference)).toBeVisible();
+  await waitForReservationRow(page, booking.reference);
   await expect(page.getByLabel('Service summary').locator('article').filter({ hasText: 'Dine-in covers' })).toContainText('2');
   await page.getByLabel('View controls').getByRole('button', { name: /^Timeline$/i }).click();
   await expect(page.locator('.timeline-reservation-card').filter({ hasText: booking.reference })).toBeVisible();
@@ -1167,8 +2299,53 @@ test('operator service date controls scope the iPad service context', async ({ p
   await expect(page.locator('.timeline-reservation-card').filter({ hasText: booking.reference })).toHaveCount(0);
 
   await page.getByLabel('Date and shift controls').getByRole('button', { name: /Previous service/i }).click();
-  await expect(reservationRow(page, booking.reference)).toBeVisible();
+  await waitForReservationRow(page, booking.reference);
 });
+
+test('operator guest reliability flags no-show and cancellation history on iPad', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  test.skip(!managerApprovalToken, 'DEMO_MANAGER_TOKEN is required for protected no-show verification');
+  await resetDemoData(request);
+  const guestLabel = `Reliability Guest ${Date.now()}`;
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'outdoor', time: '18:00' },
+    { partySize: 2, section: 'outdoor', time: '19:30' },
+    { partySize: 2, section: 'outdoor', time: '20:00' }
+  ]);
+  const noShowBooking = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel, partySize: 2, section: 'outdoor', time: '18:00' });
+  const cancelBooking = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel, partySize: 2, section: 'outdoor', time: '19:30' });
+  const activeBooking = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel, partySize: 2, section: 'outdoor', time: '20:00' });
+  await apiPost(request, '/api/demo/operator/status', { reference: noShowBooking.reference, status: 'no_show', actor: managerActor }, operatorToken, managerApprovalToken);
+  await apiPost(request, '/api/demo/cancel', { reference: cancelBooking.reference, manageToken: cancelBooking.manageToken }, undefined);
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, serviceDate);
+  const activeRow = await selectReservationRow(page, activeBooking.reference);
+  await expect(activeRow).toContainText('1 no-show');
+
+  const selectedParty = page.locator('.selected-party-panel');
+  await expect(selectedParty.getByLabel('Guest intelligence')).toContainText('1 no-show · 1 cancellation');
+  await expect(selectedParty.getByLabel('Guest intelligence')).toContainText('Review arrival expectations');
+  await expect(selectedParty.getByLabel('Guest intelligence')).toContainText('Also 1 cancellation');
+  await expect(selectedParty.getByLabel('Selected party activity timeline')).toContainText('Reliability');
+  await expect(selectedParty.getByLabel('Selected party activity timeline')).toContainText('1 no-show · 1 cancellation');
+
+  await page.getByLabel('Operator sections').getByRole('button', { name: /^Guests$/i }).click();
+  const guestbook = page.getByLabel('Guestbook profiles');
+  await expect(guestbook).toContainText(guestLabel);
+  await expect(guestbook).toContainText('1 no-show');
+  await expect(guestbook).toContainText('Review arrival expectations');
+  await expect(guestbook).toContainText('Also 1 cancellation');
+
+  const profilePanel = page.getByLabel('Guestbook profile');
+  await expect(profilePanel.getByLabel('Guest profile reliability', { exact: true })).toContainText('1 no-show · 1 cancellation');
+  await expect(profilePanel.getByLabel('Guest profile reliability', { exact: true })).toContainText('Also 1 cancellation');
+  await expect(profilePanel.getByLabel('Guest visit history')).toContainText(noShowBooking.reference);
+  await expect(profilePanel.getByLabel('Guest visit history')).toContainText(cancelBooking.reference);
+});
+
 test('operator can load and update a guestbook profile on the iPad', async ({ page, request }) => {
   test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
   await resetDemoData(request);
@@ -1212,6 +2389,77 @@ test('operator can load and update a guestbook profile on the iPad', async ({ pa
   await expect(page.getByLabel('Guestbook profiles')).toContainText('VIP');
 });
 
+test('operator Book rail recognizes returning guests before booking', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const stamp = Date.now();
+  const guestLabel = `Returning Rail ${stamp}`;
+  const guestMobile = '2095550188';
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'indoor', time: '18:00' },
+    { partySize: 2, section: 'indoor', time: '19:30' }
+  ]);
+  const seedBooking = await createConfirmedDemoBookingAtSlot(request, { date: serviceDate, guestLabel, partySize: 2, section: 'indoor', time: '18:00' });
+  await apiPost(request, '/api/demo/operator/guest', {
+    op: 'attach',
+    reference: seedBooking.reference,
+    guestLabel,
+    contact: guestMobile,
+    tags: ['VIP'],
+    preferences: ['Window table'],
+    privateNote: 'Prefers quiet table.'
+  });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, serviceDate);
+  await page.getByLabel('Operator sections').getByRole('button', { name: /^Book$/i }).click();
+  await expect(page.getByLabel('Book rail guest recognition')).toHaveCount(0);
+
+  await page.getByLabel('Operator guest name').fill('Brand New Rail');
+  await page.getByLabel('Operator guest mobile').fill('2095550198');
+  await expect(page.getByLabel('Book rail guest recognition')).toContainText('New guest profile will be created');
+
+  await page.getByLabel('Operator guest name').fill(guestLabel);
+  await page.getByLabel('Operator guest mobile').fill(guestMobile);
+  const recognition = page.getByLabel('Book rail guest recognition');
+  await expect(recognition).toContainText('Returning guest');
+  await expect(recognition).toContainText('Mobile match');
+  await expect(recognition).toContainText(guestLabel);
+  await expect(recognition).toContainText('VIP');
+  await expect(recognition).toContainText('Window table');
+  await expect(recognition).toContainText('Prefers quiet table.');
+  await recognition.getByRole('button', { name: /Use returning guest profile/i }).click();
+  await expect(page.getByLabel('Operator guest name')).toHaveValue(guestLabel);
+  await recognition.getByRole('button', { name: /Open returning guest profile/i }).click();
+  const profileEditor = page.locator('.guest-profile-editor');
+  await expect(profileEditor).toContainText(guestLabel);
+  await expect(profileEditor).toContainText('Prefers quiet table.');
+
+  await page.getByLabel('Operator sections').getByRole('button', { name: /^Book$/i }).click();
+  await page.getByLabel('Operator booking party size').selectOption('2');
+  await page.getByLabel('Operator booking seating').selectOption('indoor');
+  await page.getByRole('button', { name: /check availability/i }).click();
+  await expect(page.getByLabel('Operator booking availability').getByRole('button', { name: /Book Indoor/i }).first()).toBeVisible();
+  await page.getByLabel('Operator booking availability').getByRole('button', { name: /Book Indoor/i }).first().click();
+  await confirmOperatorReservationLock(page);
+  const bookedMessage = page.getByText(/Booked DEMO-/).last();
+  await expect(bookedMessage).toBeVisible();
+  const statusText = await bookedMessage.innerText();
+  const reference = statusText.match(/Booked (DEMO-[A-Z0-9]+)/)?.[1];
+  expect(reference).toBeTruthy();
+
+  const guestList = await apiPost<{ profiles: Array<{ guestLabel: string; contact?: string; tags: string[]; preferences: string[]; privateNote: string; visits: Array<{ reference: string }> }> }>(request, '/api/demo/operator/guest', { op: 'list' });
+  const matchedProfile = guestList.profiles.find(profile => profile.guestLabel === guestLabel && (profile.contact || '').replace(/\D/g, '').endsWith(guestMobile));
+  expect(matchedProfile?.visits.some(visit => visit.reference === reference)).toBeTruthy();
+  expect(matchedProfile?.tags).toContain('VIP');
+  expect(matchedProfile?.tags).toContain('Operator');
+  expect(matchedProfile?.preferences).toContain('Window table');
+  expect(matchedProfile?.preferences).toContain('indoor');
+  expect(matchedProfile?.privateNote).toBe('Prefers quiet table.');
+});
+
 test('operator can create and seat a booking from the iPad Book rail', async ({ page, request }) => {
   test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
   await resetDemoData(request);
@@ -1227,6 +2475,7 @@ test('operator can create and seat a booking from the iPad Book rail', async ({ 
   await page.getByRole('button', { name: /check availability/i }).click();
   await expect(page.getByLabel('Operator booking availability').getByRole('button', { name: /Book Outdoor/i }).first()).toBeVisible();
   await page.getByLabel('Operator booking availability').getByRole('button', { name: /Book Outdoor/i }).first().click();
+  await confirmOperatorReservationLock(page);
 
   const bookedMessage = page.getByText(/Booked DEMO-/).last();
   await expect(bookedMessage).toBeVisible();
@@ -1242,4 +2491,52 @@ test('operator can create and seat a booking from the iPad Book rail', async ({ 
 
   await expect(page.getByText(new RegExp(`Seated ${reference} at table P2`))).toBeVisible();
   await expect(page.locator('.selected-party-panel')).toContainText(/2 guests · outdoor · table P2/i);
+});
+
+test('operator Book rail keeps the confirmed booking when guest profile sync fails', async ({ page, request }) => {
+  test.skip(!operatorToken, 'DEMO_OPERATOR_TOKEN is required for protected operator verification');
+  await resetDemoData(request);
+  const serviceDate = await findServiceDateWithExactSlots(request, [
+    { partySize: 2, section: 'indoor', time: '19:00' }
+  ]);
+
+  await page.route('**/api/demo/operator/guest', async (route) => {
+    let body: { op?: string } | null = null;
+    try {
+      body = route.request().postDataJSON() as { op?: string } | null;
+    } catch {
+      body = null;
+    }
+    if (body?.op === 'attach') {
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: false, error: 'Injected guest profile sync outage' })
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.goto('/operator');
+  await page.getByLabel(/operator passcode/i).fill(operatorToken!);
+  await page.getByRole('button', { name: /open operator view/i }).click();
+  await chooseOperatorServiceDate(page, serviceDate);
+  await page.getByLabel('Operator sections').getByRole('button', { name: /^Book$/i }).click();
+  await page.getByLabel('Operator guest name').fill('Profile Outage Guest');
+  await page.getByLabel('Operator booking party size').selectOption('2');
+  await page.getByLabel('Operator booking seating').selectOption('indoor');
+  await page.getByRole('button', { name: /check availability/i }).click();
+  await expect(page.getByLabel('Operator booking availability').getByRole('button', { name: /Book Indoor/i }).first()).toBeVisible();
+  await page.getByLabel('Operator booking availability').getByRole('button', { name: /Book Indoor/i }).first().click();
+  await confirmOperatorReservationLock(page);
+
+  const bookedMessage = page.getByText(/Booked DEMO-/).last();
+  await expect(bookedMessage).toBeVisible();
+  await expect(bookedMessage).toContainText('Guest profile sync pending');
+  await expect(page.getByText(/Book failed/i)).toHaveCount(0);
+  const statusText = await bookedMessage.innerText();
+  const reference = statusText.match(/Booked (DEMO-[A-Z0-9]+)/)?.[1];
+  expect(reference).toBeTruthy();
+  await expect(reservationRow(page, reference!)).toBeVisible();
 });

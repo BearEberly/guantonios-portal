@@ -8,6 +8,7 @@
     "build": "vite build && node scripts/prepare-routes.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
+    "typecheck": "tsc --noEmit --moduleResolution bundler",
     "test:e2e": "playwright test",
     "cf:dev": "npm exec --yes wrangler@latest -- pages dev dist --env-file .dev.vars --compatibility-date=2026-09-10 --compatibility-flag=nodejs_compat --port 8788"
   },
@@ -23,6 +24,7 @@
     "vitest": "5.0.0"
   },
   "devDependencies": {
+    "@types/node": "^22.15.21",
     "axe-core": "^4.13.0"
   }
 }

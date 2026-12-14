@@ -408,6 +408,7 @@ declare
   v_operator boolean := coalesce((payload->>'operator')::boolean, false);
   v_status text;
   v_table_code text;
+  v_target_table_code text;
   v_target_table reservation_demo.demo_tables%rowtype;
 begin
   select api_secret_hash into v_hash from reservation_demo.demo_config where id = 1;
@@ -478,6 +479,7 @@ begin
       v_time := (payload->>'time')::time;
       v_party := (payload->>'partySize')::integer;
       v_section := payload->>'section';
+      v_target_table_code := nullif(left(btrim(payload->>'targetTableCode'), 24), '');
       v_idem := payload->>'idempotencyKey';
     exception when others then
       return jsonb_build_object('ok', false, 'error', 'invalid_hold');
@@ -511,7 +513,12 @@ begin
 
     for v_table in
       select t.* from reservation_demo.demo_tables t
-      where t.venue_id = v_venue and t.active and t.section = v_section and t.min_party <= v_party and t.max_party >= v_party
+      where t.venue_id = v_venue
+        and t.active
+        and t.section = v_section
+        and t.min_party <= v_party
+        and t.max_party >= v_party
+        and (v_target_table_code is null or upper(t.code) = upper(v_target_table_code))
       order by t.max_party asc, t.display_order asc
     loop
       begin
@@ -523,12 +530,15 @@ begin
         v_result := jsonb_build_object('ok', true, 'holdId', v_hold, 'holdToken', v_hold_token, 'expiresAt', v_expiry, 'tableCode', v_table.code, 'section', v_section, 'startsAt', v_start, 'endsAt', v_end, 'demo', true);
         insert into reservation_demo.booking_attempts (idempotency_key, operation, result) values (v_idem, 'hold', v_result);
         insert into reservation_demo.audit_events (actor, action, hold_id, detail)
-        values ('guest-demo', 'hold_created', v_hold, jsonb_build_object('section', v_section, 'tableCode', v_table.code));
+        values ('guest-demo', 'hold_created', v_hold, jsonb_build_object('section', v_section, 'tableCode', v_table.code, 'targetTableCode', v_target_table_code));
         return v_result;
       exception when exclusion_violation or unique_violation then
         v_hold := null;
       end;
     end loop;
+    if v_target_table_code is not null then
+      return jsonb_build_object('ok', false, 'error', 'table_unavailable', 'targetTableCode', v_target_table_code);
+    end if;
     return jsonb_build_object('ok', false, 'error', 'slot_unavailable');
   end if;
 
@@ -707,10 +717,14 @@ begin
       end if;
 
       begin
-        update reservation_demo.allocations
-        set table_id = v_target_table.id,
-            status = v_status
-        where booking_id = v_booking.id;
+        delete from reservation_demo.allocations
+        where booking_id = v_booking.id
+          and status not in ('released','expired');
+
+        if v_status not in ('cancelled','completed','no_show') then
+          insert into reservation_demo.allocations (table_id, booking_id, starts_at, ends_at, status)
+          values (v_target_table.id, v_booking.id, v_booking.starts_at, v_booking.ends_at, v_status);
+        end if;
 
         update reservation_demo.bookings
         set status = v_status,
@@ -759,6 +773,86 @@ $$;
 revoke all on function public.reservation_demo_api(jsonb, text) from public;
 grant execute on function public.reservation_demo_api(jsonb, text) to anon;
 grant execute on function public.reservation_demo_api(jsonb, text) to authenticated;
+
+create or replace function public.reservation_demo_release_hold(payload jsonb, secret text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_hash text;
+  v_hold uuid;
+  v_status text;
+  v_actor text := left(coalesce(nullif(btrim(payload->>'actor'), ''), 'operator-demo'), 80);
+  v_table_code text;
+begin
+  select api_secret_hash into v_hash from reservation_demo.demo_config where id = 1;
+  if secret is null or v_hash is null or reservation_demo.hash_secret(secret) <> v_hash then
+    return jsonb_build_object('ok', false, 'error', 'unauthorized');
+  end if;
+  if jsonb_typeof(payload) is distinct from 'object' then
+    return jsonb_build_object('ok', false, 'error', 'invalid_payload');
+  end if;
+
+  begin
+    v_hold := (payload->>'holdId')::uuid;
+  exception when others then
+    return jsonb_build_object('ok', false, 'error', 'invalid_hold');
+  end;
+
+  if coalesce(payload->>'holdToken', '') = '' then
+    return jsonb_build_object('ok', false, 'error', 'invalid_hold');
+  end if;
+
+  perform reservation_demo.expire_holds();
+
+  select h.status into v_status
+  from reservation_demo.holds h
+  where h.id = v_hold
+    and h.hold_token_hash = reservation_demo.hash_secret(payload->>'holdToken');
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'hold_expired_or_unauthorized');
+  end if;
+
+  if v_status = 'consumed' then
+    return jsonb_build_object('ok', false, 'error', 'hold_already_consumed');
+  end if;
+
+  if v_status = 'released' then
+    return jsonb_build_object('ok', true, 'holdId', v_hold, 'status', 'released', 'recovered', true);
+  end if;
+
+  if v_status <> 'held' then
+    return jsonb_build_object('ok', false, 'error', 'hold_expired_or_released');
+  end if;
+
+  select t.code into v_table_code
+  from reservation_demo.allocations a
+  join reservation_demo.demo_tables t on t.id = a.table_id
+  where a.hold_id = v_hold
+  limit 1;
+
+  update reservation_demo.allocations
+    set status = 'released'
+    where hold_id = v_hold and status = 'held';
+
+  update reservation_demo.holds
+    set status = 'released'
+    where id = v_hold and status = 'held';
+
+  insert into reservation_demo.audit_events (actor, action, hold_id, detail)
+  values (v_actor, 'hold_released', v_hold, jsonb_build_object('source', coalesce(payload->>'source', 'operator_lock_closed'), 'tableCode', v_table_code));
+
+  return jsonb_build_object('ok', true, 'holdId', v_hold, 'status', 'released', 'tableCode', v_table_code);
+end;
+$$;
+
+revoke all on function public.reservation_demo_release_hold(jsonb, text) from public;
+grant execute on function public.reservation_demo_release_hold(jsonb, text) to anon;
+grant execute on function public.reservation_demo_release_hold(jsonb, text) to authenticated;
+comment on function public.reservation_demo_release_hold(jsonb, text) is 'Releases a synthetic reservation hold when an operator closes a visible iPad reservation lock. Requires the server-held demo secret and the hold token.';
 
 create or replace function public.reservation_demo_reset(secret text)
 returns jsonb

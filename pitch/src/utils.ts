@@ -24,6 +24,41 @@ export function formatLocalTime(value: string | Date) {
   }).format(date);
 }
 
+export function localDateKey(value: string | Date, timeZone = 'America/Los_Angeles') {
+  const date = typeof value === 'string' ? new Date(value) : value;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+export function localTimeKey(value: string | Date, timeZone = 'America/Los_Angeles') {
+  const date = typeof value === 'string' ? new Date(value) : value;
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
+  return `${values.hour}:${values.minute}`;
+}
+
+export function venueInstantIso(dateKey: string, timeKey: string, timeZone = 'America/Los_Angeles') {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const [hour, minute] = timeKey.split(':').map(Number);
+  const localAsUtc = Date.UTC(year, month - 1, day, hour, minute, 0);
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'shortOffset' }).formatToParts(new Date(localAsUtc));
+  const zone = parts.find((part) => part.type === 'timeZoneName')?.value || 'GMT';
+  const match = zone.match(/^GMT([+-])(\d{1,2})(?::(\d{2}))?$/);
+  const offsetMinutes = match ? (Number(match[2]) * 60 + Number(match[3] || 0)) * (match[1] === '-' ? -1 : 1) : 0;
+  return new Date(localAsUtc - offsetMinutes * 60_000).toISOString();
+}
+
 export function isoDateInLosAngeles(offsetDays = 0) {
   const formatter = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Los_Angeles',

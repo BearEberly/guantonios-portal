@@ -48,6 +48,7 @@ export async function planReply({ body, command, state, action, env, now = new D
 
   let intent;
   if (text === 'VIEW' || text === 'STATUS') intent = { intent: 'view' };
+  else if (text === 'CANCEL RESERVATION' || text === 'CANCEL BOOKING') intent = { intent: 'cancel' };
   else if (text === 'RESET' || text === 'NEW') intent = { intent: 'reset' };
   else intent = await interpret(body, state, env, now);
 

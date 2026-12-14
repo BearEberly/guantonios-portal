@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+// @ts-expect-error Cloudflare Pages Function modules are JavaScript runtime entry points.
 import { twilioSignature, senderKey, readBoundedBody, readiness, twiml } from '../functions/api/demo/sms/_transport.js';
+// @ts-expect-error Cloudflare Pages Function modules are JavaScript runtime entry points.
 import { interpretMessage, localDate, validIntent } from '../functions/api/demo/sms/_ai.js';
+// @ts-expect-error Cloudflare Pages Function modules are JavaScript runtime entry points.
 import { commandFor, HELP, OPT_IN_REQUIRED, planReply } from '../functions/api/demo/sms/_workflow.js';
+// @ts-expect-error Cloudflare Pages Function modules are JavaScript runtime entry points.
 import { onRequestPost } from '../functions/api/demo/sms/inbound.js';
+// @ts-expect-error Cloudflare Pages Function modules are JavaScript runtime entry points.
 import { onRequestPost as statusCallback } from '../functions/api/demo/sms/status.js';
+// @ts-expect-error Cloudflare Pages Function modules are JavaScript runtime entry points.
 import { onRequestPost as rehearse, onRequestGet as smsReadiness } from '../functions/api/demo/sms/rehearse.js';
 
 const env = {
@@ -240,6 +246,22 @@ describe('inbound RPC integration contract', () => {
     expect(commandFor('CANCEL')).toBe('STOP');
     expect(commandFor('cancel reservation')).toBe('');
     expect(commandFor('CONFIRM CANCEL')).toBe('');
+  });
+
+  it('handles reservation cancellation explicitly without sending bare CANCEL through the booking path', async () => {
+    const action = vi.fn(async (name: string) => name === 'request_cancel' ? { ok: true, reservation: booking } : { ok: false });
+    const result = await planReply({
+      body: 'CANCEL RESERVATION',
+      state: { booking },
+      env,
+      now,
+      action,
+      interpret: async () => { throw new Error('AI should not be needed for the deterministic cancellation phrase'); }
+    });
+    expect(action).toHaveBeenCalledWith('request_cancel', {});
+    expect(result.offerKind).toBe('cancel');
+    expect(result.replyText).toContain('CONFIRM CANCEL');
+    expect(commandFor('CANCEL')).toBe('STOP');
   });
 
   it('connects signed inbound, AI extraction, search and hold to a persisted offer before replying', async () => {

@@ -41,6 +41,7 @@ const pages = {
           <p>By texting START after reviewing these disclosures, you agree to receive automated SMS replies from the Bear Eberly Photos reservation demo about your requests, including availability, clarification questions, confirmations, status, and cancellations. All bookings are synthetic. No real restaurant table is reserved.</p>
           <p>Message frequency varies with your requests. Message and data rates may apply. Reply <strong>STOP</strong> to opt out or <strong>HELP</strong> for help.</p>
           <p>SMS participation is optional and is not a condition of purchase or web demo use. No marketing subscription is included.</p>
+          <p>Mobile numbers and SMS consent are not shared with third parties or affiliates for marketing or promotional purposes.</p>
           <p>Before texting START, review the SMS privacy notice at <a href="/sms/privacy/">${smsUrls.privacy}</a> and SMS terms at <a href="/sms/terms/">${smsUrls.terms}</a>.</p>
         </div>
         <ol>
@@ -90,7 +91,7 @@ const pages = {
       </section>
       <section aria-labelledby="privacy-marketing">
         <h2 id="privacy-marketing">No marketing use of mobile consent</h2>
-        <p>We do not sell personal information. Mobile numbers, SMS opt-in data, and SMS consent records are not sold, rented, or shared with third parties or affiliates for marketing or promotional purposes. Service providers may process this information only as needed to operate, secure, support, and troubleshoot the messaging program.</p>
+        <p>We do not sell personal information. Mobile numbers, SMS opt-in data, and SMS consent records will not be shared with third parties or affiliates for marketing or promotional purposes. They are not sold, rented, or released for marketing. Service providers may process this information only as needed to operate, secure, support, and troubleshoot the messaging program.</p>
         <p>No mobile information will be shared with third parties or affiliates for their own marketing or promotional purposes. Text messaging originator opt-in data and consent will not be shared with any third parties except service providers that help deliver and operate the messaging program.</p>
       </section>
       <section aria-labelledby="privacy-retention">
@@ -124,7 +125,7 @@ const pages = {
       </section>
       <section aria-labelledby="terms-privacy">
         <h2 id="terms-privacy">Privacy and updates</h2>
-        <p>The SMS privacy notice at <a href="/sms/privacy/">${smsUrls.privacy}</a> describes message processing, service providers, and mobile consent. Material changes to the program will be reflected on these pages. A different messaging purpose requires its own consent.</p>
+        <p>The SMS privacy notice at <a href="/sms/privacy/">${smsUrls.privacy}</a> describes message processing, service providers, and mobile consent. Mobile numbers and SMS consent are not shared with third parties or affiliates for marketing or promotional purposes. Material changes to the program will be reflected on these pages. A different messaging purpose requires its own consent.</p>
       </section>
     `
   }

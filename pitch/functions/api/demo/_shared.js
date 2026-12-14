@@ -34,35 +34,64 @@ export function envReady(env) {
   return Boolean(env.SUPABASE_URL && env.SUPABASE_ANON_KEY && env.DEMO_API_SECRET);
 }
 
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function isSupabaseDeadlock(data) {
+  const code = typeof data?.code === 'string' ? data.code.toUpperCase() : '';
+  const message = `${data?.message || ''} ${data?.error || ''}`.toLowerCase();
+  return code === '40P01' || message.includes('deadlock detected') || message.includes('deadlock');
+}
+
 export async function callSupabaseRpc(env, rpcName, body) {
   if (!envReady(env)) return { ok: false, error: 'demo_environment_missing' };
-  const response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${rpcName}`, {
-    method: 'POST',
-    headers: {
-      apikey: env.SUPABASE_ANON_KEY,
-      authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
-      'content-type': 'application/json',
-      accept: 'application/json'
-    },
-    body: JSON.stringify(body)
-  });
-  const text = await response.text();
-  let data;
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { ok: false, error: 'bad_supabase_response' };
+  let lastData = null;
+  let lastStatusOk = false;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${rpcName}`, {
+      method: 'POST',
+      headers: {
+        apikey: env.SUPABASE_ANON_KEY,
+        authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
+        'content-type': 'application/json',
+        accept: 'application/json'
+      },
+      body: JSON.stringify(body)
+    });
+    const text = await response.text();
+    let data;
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { ok: false, error: 'bad_supabase_response' };
+    }
+    lastData = data;
+    lastStatusOk = response.ok;
+    if (response.ok && !isSupabaseDeadlock(data)) return data;
+    if (!response.ok && !isSupabaseDeadlock(data)) return { ok: false, error: data.message || data.error || 'supabase_rpc_failed' };
+    if (attempt < 3) await sleep(120 * (attempt + 1));
   }
-  if (!response.ok) return { ok: false, error: data.message || data.error || 'supabase_rpc_failed' };
-  return data;
+  if (!lastStatusOk) return { ok: false, error: lastData?.message || lastData?.error || 'supabase_rpc_failed' };
+  return lastData || { ok: false, error: 'supabase_rpc_failed' };
 }
 
 export async function callDemoRpc(env, payload) {
-  return callSupabaseRpc(env, 'reservation_demo_api', { payload, secret: env.DEMO_API_SECRET });
+  if (payload?.op === 'meta') return callSupabaseRpc(env, 'reservation_demo_readiness', { secret: env.DEMO_API_SECRET });
+  if (payload?.op === 'search') return callSupabaseRpc(env, 'reservation_demo_search', { payload, secret: env.DEMO_API_SECRET });
+  return callSupabaseRpc(env, 'reservation_demo_api_safe', { payload, secret: env.DEMO_API_SECRET });
+}
+
+export async function callReadinessRpc(env) {
+  return callSupabaseRpc(env, 'reservation_demo_readiness', { secret: env.DEMO_API_SECRET });
 }
 
 export async function callNotifyRpc(env, payload) {
   return callSupabaseRpc(env, 'reservation_demo_notify_request', { payload, secret: env.DEMO_API_SECRET });
+}
+
+export async function callReleaseHoldRpc(env, payload) {
+  return callSupabaseRpc(env, 'reservation_demo_release_hold', { payload, secret: env.DEMO_API_SECRET });
 }
 
 export async function callOperatorListRpc(env, payload) {
@@ -101,6 +130,10 @@ export async function callOperatorEditRpc(env, payload) {
   return callSupabaseRpc(env, 'reservation_demo_operator_edit', { payload, secret: env.DEMO_API_SECRET });
 }
 
+export async function callOperatorAuditRpc(env, payload) {
+  return callSupabaseRpc(env, 'reservation_demo_operator_audit', { payload, secret: env.DEMO_API_SECRET });
+}
+
 export async function callResetRpc(env) {
   return callSupabaseRpc(env, 'reservation_demo_reset', { secret: env.DEMO_API_SECRET });
 }
@@ -108,6 +141,26 @@ export async function callResetRpc(env) {
 export function operatorAllowed(request, env) {
   const token = request.headers.get('x-demo-operator-token') || '';
   return Boolean(env.DEMO_OPERATOR_TOKEN && token && token === env.DEMO_OPERATOR_TOKEN);
+}
+
+export function managerApprovalAllowed(request, env, body) {
+  const expectedToken = env.DEMO_MANAGER_TOKEN;
+  const approvalToken = request.headers.get('x-demo-manager-approval-token') || '';
+  const actor = body?.actor || {};
+  const approverRole = `${actor.managerApproverRole || actor.role || ''}`.toLowerCase();
+  const hasApprover = Boolean(actor.managerApproverName || actor.managerApprovedBy || actor.name);
+  const distinctApprover = Boolean(env.DEMO_MANAGER_ID && actor.managerApproverId === env.DEMO_MANAGER_ID && actor.managerApproverId !== actor.id);
+  const roleCanApprove = actor.canApprove === true || approverRole.includes('manager') || approverRole.includes('owner') || approverRole.includes('lead');
+  return Boolean(expectedToken && approvalToken && approvalToken === expectedToken && actor.managerApproved === true && hasApprover && distinctApprover && roleCanApprove);
+}
+
+export function managerApprovalError(request, env, body) {
+  if (managerApprovalAllowed(request, env, body)) return null;
+  return json({ ok: false, error: 'manager_approval_required' }, 403);
+}
+
+export function operatorStatusNeedsManagerApproval(body) {
+  return ['cancelled', 'no_show'].includes(body?.status);
 }
 
 export async function handleOperation(request, env, op, operator = false) {
@@ -130,6 +183,10 @@ export async function handleOperatorStatus(request, env) {
   if (!operatorAllowed(request, env)) return json({ ok: false, error: 'operator_unauthorized' }, 401);
   const body = await readJson(request);
   if (!body || typeof body !== 'object') return json({ ok: false, error: 'invalid_json' }, 400);
+  if (operatorStatusNeedsManagerApproval(body)) {
+    const approvalError = managerApprovalError(request, env, body);
+    if (approvalError) return approvalError;
+  }
   const result = await callOperatorStatusRpc(env, { ...body, operator: true });
   return json(result, result.ok ? 200 : mapStatus(result.error));
 }
@@ -137,6 +194,6 @@ export async function handleOperatorStatus(request, env) {
 function mapStatus(error) {
   if (error === 'unauthorized' || error === 'operator_unauthorized' || error === 'not_found_or_unauthorized') return 401;
   if (error === 'demo_environment_missing') return 503;
-  if (['slot_unavailable', 'hold_expired_or_unauthorized', 'table_unavailable', 'table_size_mismatch', 'table_required', 'section_mismatch', 'guest_profile_not_found', 'table_block_conflict', 'table_block_not_found', 'invalid_table_block_time', 'invalid_pacing_rule_time', 'pacing_rule_not_found', 'invalid_service_stage', 'service_stage_unavailable', 'invalid_notify_request', 'invalid_notify_status', 'notify_request_not_found', 'invalid_operator_edit', 'operator_edit_unavailable'].includes(error)) return 409;
+  if (['slot_unavailable', 'idempotency_key_reused', 'hold_expired_or_unauthorized', 'hold_expired_or_released', 'hold_already_consumed', 'table_unavailable', 'table_size_mismatch', 'table_required', 'section_mismatch', 'guest_profile_not_found', 'table_block_conflict', 'table_block_not_found', 'invalid_table_block_time', 'invalid_pacing_rule_time', 'pacing_rule_not_found', 'invalid_service_stage', 'service_stage_unavailable', 'invalid_notify_request', 'invalid_notify_status', 'notify_request_not_found', 'invalid_operator_edit', 'operator_edit_unavailable'].includes(error)) return 409;
   return 400;
 }

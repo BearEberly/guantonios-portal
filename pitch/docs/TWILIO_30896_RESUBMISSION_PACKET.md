@@ -1,6 +1,6 @@
 # Twilio Error 30896 correction and resubmission
 
-Prepared September 19, 2026. This replaces the earlier draft that described website-checkbox enrollment, JOIN, and proactive waitlist texts. Those claims did not match the implemented SMS program. The existing campaign was resubmitted on September 19 and its refreshed Console status is In review. This is not carrier approval. Intended response values below match the implementation and saved service; the registration detail still displays its original response fields as described below.
+Prepared September 19, 2026. This replaces the earlier draft that described website-checkbox enrollment, JOIN, and proactive waitlist texts. Those claims did not match the implemented SMS program. The existing campaign was resubmitted on September 19 and initially showed In review. A later user-supplied Twilio rejection screenshot shows Error 30896 for the same existing campaign, so this packet is now the correction set for the next in-place edit or support request. Intended response values below match the implementation and saved service; the registration detail previously displayed its original response fields as described below.
 
 ## Scope and registration
 
@@ -75,6 +75,14 @@ The same campaign was resubmitted through Edit & resubmit. Twilio's precheck con
 The campaign detail still displays the old opt-in reply (welcome / Replies resumed), default opt-out reply, and default HELP reply. The resubmission form accepted replacements but the persisted detail does not reflect them. The service's separate saved Advanced Opt-Out configuration was reloaded and verified with the intended START, STOP and HELP text; Advanced Opt-Out remains disabled. These are separate facts, not proof that registration metadata synchronized.
 
 [Twilio's campaign update guide](https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/troubleshooting-a2p-brands/troubleshooting-and-rectifying-a2p-campaigns#41-updating-a-campaign-in-place-via-the-api) documents that keyword opt-in, opt-out and HELP details cannot be changed by the described UPDATE API. It is a beta API guide and does not conclusively explain the current Console behavior. Preserve this in-review campaign and obtain support clarification before any replacement or repeated submission.
+
+## Rejection update, September 19
+
+A user-supplied Twilio rejection screenshot shows Error 30896 for the existing campaign after the September 14 submission and the later correction attempt. The detail page shows campaign CM8d44946c7f70495989a50cad69b9cf3f, brand BN14e9b9a0408d8bbf95e53dd28493d4cb, messaging service MG9897218cd0225c713874bc0733f26971, use case STARTER, and submission time 2026-09-14T00:44:34.019Z. Treat the screenshot as evidence that carrier review still could not verify opt-in consent. Do not create a new campaign by default. Edit and resubmit the existing campaign if the Console allows it, or send the prepared support request below if the keyword response fields still cannot be corrected on the existing campaign. The public evidence URLs were rechecked on September 19 and all returned 200: program page, privacy, terms, and hosted consent screenshot.
+
+The likely failure points are the same ones Twilio lists for 30896: the campaign message flow must name who opts in, where consent happens, every opt-in method, the START keyword and number, the public privacy and terms URLs, the hosted screenshot, and the actual opt-in response. The privacy page already includes the mobile-number and consent non-sharing statement, message frequency, and message and data rates disclosure. The program and terms pages now also state that mobile numbers and SMS consent are not shared with third parties or affiliates for marketing or promotional purposes, so the reviewer can see the disclosure before opening the privacy page.
+
+Immediate next resubmission values should stay keyword-only: START to +12097094194 after reviewing https://res.beareberly.com/sms/. Do not describe website reservation forms, Notify requests, checkbox consent, verbal consent, paper consent, purchased lists, restaurant customer lists, reminders, marketing, or waitlist follow-up texts as opt-in methods. If Twilio Console again forces a website-checkbox path or shows stale registration response fields, use the support request below before making a duplicate campaign.
 
 ## Prepared support request, not sent
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { searchAvailability, createHold, confirmReservation } from '../src/api';
+import { searchAvailability, createHold, confirmReservation, releaseHold, operatorList, operatorAudit, authorizeManager } from '../src/api';
 
 describe('client API wrapper', () => {
   beforeEach(() => {
@@ -29,11 +29,122 @@ describe('client API wrapper', () => {
     await expect(searchAvailability({ date: '2026-09-11', time: '19:30', partySize: 99 })).rejects.toThrow('invalid_search');
   });
 
-  it('sends hold and confirmation idempotency keys supplied by the app', async () => {
-    await createHold({ date: '2026-09-11', time: '19:30', partySize: 2, section: 'indoor', idempotencyKey: 'hold_123456789012' });
+  it('sends hold idempotency and target table keys supplied by the app', async () => {
+    await createHold({ date: '2026-09-11', time: '19:30', partySize: 2, section: 'outdoor', idempotencyKey: 'hold_123456789012', targetTableCode: 'P1' });
     await confirmReservation({ holdId: 'hold-id', holdToken: 'token', idempotencyKey: 'confirm_123456789012', firstName: 'Demo', lastName: 'Guest', email: 'demo@example.invalid', mobile: '(209) 555-0199' });
     const bodies = vi.mocked(fetch).mock.calls.map(call => JSON.parse(String((call[1] as RequestInit).body)));
-    expect(bodies[0].idempotencyKey).toBe('hold_123456789012');
+    expect(bodies[0]).toMatchObject({ idempotencyKey: 'hold_123456789012', targetTableCode: 'P1' });
     expect(bodies[1].idempotencyKey).toBe('confirm_123456789012');
+  });
+
+  it('posts operator text audit payloads without exposing server secrets', async () => {
+    await operatorAudit('operator-token', {
+      operation: 'operator_message_preview',
+      reference: 'DEMO-1234',
+      targetKey: 'DEMO-1234',
+      label: 'Running behind',
+      body: "Guantonio's: We are running a few minutes behind.",
+      side: 'operator',
+      actor: { id: 'mia', name: 'Mia', role: 'Lead host' }
+    });
+    const call = vi.mocked(fetch).mock.calls[0];
+    expect(call[0]).toBe('/api/demo/operator/audit');
+    const init = call[1] as RequestInit;
+    const body = JSON.parse(String(init.body));
+    const headers = new Headers(init.headers as HeadersInit);
+    expect(headers.get('content-type')).toBe('application/json');
+    expect(headers.get('x-demo-operator-token')).toBe('operator-token');
+    expect(body).toMatchObject({ operation: 'operator_message_preview', reference: 'DEMO-1234', targetKey: 'DEMO-1234', label: 'Running behind', side: 'operator' });
+    expect(body.body).toContain('running a few minutes behind');
+    expect(String(init.body)).not.toContain('DEMO_API_SECRET');
+    expect(String(init.body)).not.toContain('service_role');
+  });
+
+  it('sends a distinct manager credential and approval identity to the verification boundary', async () => {
+    await authorizeManager('operator-token', {
+      id: 'mia',
+      name: 'Mia',
+      role: 'Lead host',
+      managerApproved: true,
+      managerApproverId: 'marco',
+      managerApproverName: 'Marco',
+      managerApproverRole: 'Floor manager'
+    }, 'manager-token');
+    const call = vi.mocked(fetch).mock.calls[0];
+    const headers = new Headers((call[1] as RequestInit).headers as HeadersInit);
+    expect(call[0]).toBe('/api/demo/operator/authorize-manager');
+    expect(headers.get('x-demo-operator-token')).toBe('operator-token');
+    expect(headers.get('x-demo-manager-approval-token')).toBe('manager-token');
+    expect(JSON.parse(String((call[1] as RequestInit).body))).toMatchObject({ actor: { id: 'mia', managerApproverId: 'marco' } });
+  });
+
+  it('posts hold releases without exposing server secrets', async () => {
+    await releaseHold({ holdId: 'hold-id', holdToken: 'token', actor: 'Mia · Lead host', source: 'Floor · table P1 · 7:30' });
+    const call = vi.mocked(fetch).mock.calls[0];
+    expect(call[0]).toBe('/api/demo/release-hold');
+    const init = call[1] as RequestInit;
+    const body = JSON.parse(String(init.body));
+    expect(body).toMatchObject({ holdId: 'hold-id', holdToken: 'token', actor: 'Mia · Lead host', source: 'Floor · table P1 · 7:30' });
+    expect(String(init.body)).not.toContain('DEMO_API_SECRET');
+    expect(String(init.body)).not.toContain('service_role');
+  });
+
+  it('keeps the operator book when a secondary rail fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
+      const path = String(url);
+      if (path.endsWith('/api/demo/operator/list')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          bookings: [
+            {
+              reference: 'GT-DEMO-123',
+              status: 'confirmed',
+              partySize: 2,
+              section: 'indoor',
+              startsAt: '2026-09-20T02:30:00.000Z',
+              endsAt: '2026-09-20T04:00:00.000Z',
+              guestLabel: 'Demo Guest'
+            }
+          ],
+          auditEvents: [],
+          holds: [],
+          waitlist: [{ id: 'stale-waitlist', status: 'waiting' }],
+          notifyRequests: [],
+          profiles: [],
+          tableBlocks: [],
+          pacingRules: [],
+          tableCombinations: [],
+          notifications: []
+        }), { status: 200 });
+      }
+      if (path.endsWith('/api/demo/operator/waitlist')) {
+        return new Response(JSON.stringify({ ok: false, error: 'waitlist_down' }), { status: 503 });
+      }
+      if (path.endsWith('/api/demo/operator/notify')) {
+        return new Response(JSON.stringify({ ok: true, notifyRequests: [] }), { status: 200 });
+      }
+      if (path.endsWith('/api/demo/operator/guest')) {
+        return new Response(JSON.stringify({ ok: true, profiles: [] }), { status: 200 });
+      }
+      if (path.endsWith('/api/demo/operator/floor')) {
+        return new Response(JSON.stringify({ ok: true, tableBlocks: [], tableCombinations: [] }), { status: 200 });
+      }
+      if (path.endsWith('/api/demo/operator/pacing')) {
+        return new Response(JSON.stringify({ ok: true, pacingRules: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: false, error: 'unexpected_path' }), { status: 404 });
+    }));
+
+    const result = await operatorList('operator-token');
+    expect(result.bookings).toHaveLength(1);
+    expect(result.bookings[0].reference).toBe('GT-DEMO-123');
+    expect(result.waitlist).toEqual([{ id: 'stale-waitlist', status: 'waiting' }]);
+    expect(result.feedIssues).toEqual([
+      {
+        key: 'waitlist',
+        label: 'Waitlist',
+        message: 'waitlist_down'
+      }
+    ]);
   });
 });
