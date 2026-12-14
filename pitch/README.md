@@ -34,6 +34,7 @@ Required local keys:
 - `DEMO_MANAGER_TOKEN` (a separate manager credential; never reuse the operator token)
 - `DEMO_MANAGER_ID` (the server-configured approving staff ID, `marco` in the synthetic roster)
 - `DEMO_MANAGER_GRANTS_REQUIRED=true` (requires a short-lived, operation-specific, single-use approval grant for sensitive mutations)
+- `DEMO_RESET_ENABLED=true` for local disposable testing only. Production is explicitly `false`.
 - `DEMO_MODE=true`
 
 Then run:
@@ -67,6 +68,8 @@ When the browser reports an offline state, public booking, Manage, and operator 
 ## Resetting demo data
 
 The protected operator route calls `POST /api/demo/operator/reset`, which invokes `public.reservation_demo_reset(secret text)` in Supabase. The reset clears only synthetic demo tables, including Notify requests, and reseeds sample dates and tables.
+
+The reset route is local-only. `wrangler.toml` sets `DEMO_RESET_ENABLED=false` for Cloudflare Pages production, while the `cf:dev` script binds it to `true` for disposable local tests. The health response exposes `demoResetEnabled` so a deployment check can prove the destructive test route is closed.
 
 The current build also requires these additive Supabase migrations before the worker is considered ready:
 

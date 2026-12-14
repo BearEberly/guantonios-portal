@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit --moduleResolution bundler",
     "audit:runtime": "npm audit --omit=dev --audit-level=moderate",
     "test:e2e": "playwright test",
-    "cf:dev": "npm exec --yes wrangler@latest -- pages dev dist --env-file .dev.vars --compatibility-date=2026-09-10 --compatibility-flag=nodejs_compat --port 8788"
+    "cf:dev": "npm exec --yes wrangler@latest -- pages dev dist --env-file .dev.vars --compatibility-date=2026-09-10 --compatibility-flag=nodejs_compat --binding DEMO_RESET_ENABLED=true --port 8788"
   },
   "dependencies": {
     "react": "19.3.0",

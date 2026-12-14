@@ -14,6 +14,7 @@ export const onRequestGet = async ({ env }) => {
     smsDatabaseReady,
     managerApprovalConfigured: Boolean(env.DEMO_MANAGER_TOKEN && env.DEMO_MANAGER_ID),
     managerApprovalGrantsRequired: managerApprovalGrantsEnabled(env),
+    demoResetEnabled: String(env.DEMO_RESET_ENABLED || '').toLowerCase() === 'true',
     targetHost: 'res.beareberly.com',
     release: env.CF_PAGES_COMMIT_SHA || 'local',
     backend: meta.ok ? 'ready' : meta.error
