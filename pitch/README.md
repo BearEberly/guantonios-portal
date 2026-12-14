@@ -59,6 +59,8 @@ The deploy workflow runs the type check and `audit:runtime` gate before the buil
 
 The API regression covers reset, availability search, Notify creation and operator update, timed table block creation and blocked-table seating rejection, hold release, hold retry, confirm retry, wrong-token rejection, view, protected operator reservation detail edit, protected operator table assignment, change, cancel, no-show, operator list, one-table concurrency, and direct private schema isolation. The Playwright suite covers desktop, iPad sized, and phone sized booking and operator flows, plus automated accessibility smoke checks.
 
+When the browser reports an offline state, public booking, Manage, and operator write actions are paused before sending a request. The operator keeps the last verified in-memory view visible, labels synchronization as unavailable, and does not queue commands for later replay. Reconnect before checking availability, holding inventory, confirming, changing, cancelling, seating, editing guests or messages, updating waitlist or Notify state, changing table blocks or pacing, saving shift notes, or resetting synthetic data.
+
 ## Resetting demo data
 
 The protected operator route calls `POST /api/demo/operator/reset`, which invokes `public.reservation_demo_reset(secret text)` in Supabase. The reset clears only synthetic demo tables, including Notify requests, and reseeds sample dates and tables.
