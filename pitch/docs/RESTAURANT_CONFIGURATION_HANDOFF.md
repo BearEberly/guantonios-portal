@@ -72,11 +72,12 @@ From the `pitch` checkout:
 ```bash
 npm ci
 npm run check:rulebook -- --file /private/path/guantonios-rulebook.json --strict --json
+npm run check:staff-roster -- --file /private/path/guantonios-staff-roster.json --strict --json
 npm run typecheck
 npm test
 ```
 
-The rulebook check is read-only. It fails when required values are missing, the host is wrong, an area or table is inconsistent, service capacity does not cover the configured maximum party size, launch flags are incomplete, contact-shaped values appear, or placeholder/demo wording remains. It does not apply SQL, publish service dates, create bookings, or enable SMS.
+Both checks are read-only. The rulebook check fails when required values are missing, the host is wrong, an area or table is inconsistent, service capacity does not cover the configured maximum party size, launch flags are incomplete, contact-shaped values appear, or placeholder/demo wording remains. The staff roster check requires unique real account identifiers, supported roles, confirmed sign-in for active staff, active employee and manager coverage, and an inactive row for revocation testing. Neither check applies SQL, publishes service dates, creates bookings, or enables SMS.
 
 After the rulebook passes, a separate migration/apply command must be reviewed and approved before it writes staging configuration. That command is not part of this validator. The order is:
 
