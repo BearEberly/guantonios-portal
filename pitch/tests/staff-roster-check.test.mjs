@@ -4,9 +4,9 @@ import { validateStaffRoster } from '../scripts/staff-roster-check.mjs';
 const ready = {
   source: 'guantonios_private_staff_roster',
   staff: [
-    { email: 'manager@guantonios.example', role: 'manager', active: true, requireConfirmedEmail: true },
-    { email: 'host@guantonios.example', role: 'employee', active: true, requireConfirmedEmail: true },
-    { email: 'former-host@guantonios.example', role: 'employee', active: false, requireConfirmedEmail: false }
+    { email: 'manager@guantoniosrestaurant.com', role: 'manager', active: true, requireConfirmedEmail: true },
+    { email: 'host@guantoniosrestaurant.com', role: 'employee', active: true, requireConfirmedEmail: true },
+    { email: 'former-host@guantoniosrestaurant.com', role: 'employee', active: false, requireConfirmedEmail: false }
   ]
 };
 
@@ -16,6 +16,8 @@ describe('private staff roster gate', () => {
     expect(result.ok).toBe(true);
     expect(result.summary.fail).toBe(0);
     expect(result.summary.warn).toBe(0);
+    expect(JSON.stringify(result)).not.toContain('manager@');
+    expect(JSON.stringify(result)).not.toContain('host@');
   });
 
   it('rejects test accounts and missing manager coverage', () => {

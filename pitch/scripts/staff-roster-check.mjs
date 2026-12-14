@@ -69,7 +69,7 @@ function finalize(checks, strict) {
 function isObject(value) { return Boolean(value && typeof value === 'object' && !Array.isArray(value)); }
 function text(value) { return String(value ?? '').trim(); }
 function isEmail(value) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value); }
-function isPlaceholder(value) { return /example\.invalid|\.test$|placeholder|dummy|teststaff/i.test(value); }
+function isPlaceholder(value) { return /example\.|\.invalid$|\.test$|\.local$|placeholder|dummy|teststaff/i.test(value); }
 
 function parseArgs(argv) {
   const parsed = { file: '', strict: false, json: false };
