@@ -64,6 +64,7 @@ The current build also requires these additive Supabase migrations before the wo
 
 1. `supabase/migrations/20261213090000_read_only_search_health.sql` adds non-mutating readiness and availability RPCs.
 2. `supabase/migrations/20261213100000_safe_booking_operation_envelope.sql` adds request-digest-bound hold and confirm replay protection.
+3. `supabase/migrations/20261213110000_safe_hold_replay_guard.sql` prevents a released or expired hold from being returned by an idempotent retry while preserving confirm replay results.
 
 The Functions intentionally return HTTP 503 until the readiness RPC exists. Do not restore the old meta or search fallback, because those paths can run demo seed or hold-expiry writes during a read.
 
