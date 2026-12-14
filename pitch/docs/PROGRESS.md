@@ -697,3 +697,9 @@ The operator Availability workspace now uses one dense landscape service list in
 Local rendered verification used Cloudflare Pages dev with the disposable reset flag and the real synthetic Supabase backend. The Availability board test passed at 1194 by 834, and the compact landscape and portrait responsive board tests both passed at 1024 by 768 and 834 by 1194. The synthetic dataset was reset to empty afterward. Static checks remained green with 64 Vitest tests, the Functions syntax gate, TypeScript, build, runtime audit, and `git diff --check`. This visual change is still local until its deployment run is recorded below.
 
 Production verification for the Availability density pass: GitHub Actions run `49348054101` completed successfully for commit `37c3172b0a8a19143485ab7778987598f1a42c6d`. After Pages propagation, live health returned that matching release with backend ready, SMS disabled, manager approval unconfigured, manager grants required, and synthetic reset disabled. No data or messaging activation changed.
+
+## December 14, 2026 read-only launch preflight
+
+Added `npm run launch:preflight`, a read-only production gate that checks the health contract, target host, backend and SMS database readiness, reset lock, request diagnostics, public route delivery, and anonymous operator denial. Its default demo mode passed against `https://res.beareberly.com`. The stricter `--launch-ready` mode intentionally reported the current blockers: the backend still identifies itself as synthetic demo mode, no production manager credential is configured, and SMS is disabled pending carrier approval. It performs no booking, reset, database, or SMS mutation.
+
+The existing `check:functions` command now also parses every supporting `scripts/*.mjs` file, including the new preflight. Local syntax, TypeScript, tests, build, runtime audit, and diff checks remain required before deployment.

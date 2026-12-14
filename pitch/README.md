@@ -53,6 +53,7 @@ Local Pages dev runs at `http://localhost:8788`.
 npm test
 npm run typecheck
 npm run check:functions
+npm run launch:preflight
 npm run audit:runtime
 node scripts/demo-api-regression.mjs
 PLAYWRIGHT_BASE_URL=http://localhost:8788 DEMO_OPERATOR_TOKEN=<token> npm run test:e2e
@@ -61,6 +62,8 @@ PLAYWRIGHT_BASE_URL=http://localhost:8788 DEMO_OPERATOR_TOKEN=<token> npm run te
 The deploy workflow runs the type check, Pages Functions syntax check, and `audit:runtime` gate before the build. React is the only browser runtime dependency; Vite, TypeScript, Vitest, Playwright, accessibility tooling, and their type packages are development dependencies. A full `npm audit` may still report advisories in the pinned development toolchain. Do not run `npm audit fix --force` without reviewing the locked-version change against the visual and browser test matrix.
 
 The API regression covers reset, availability search, Notify creation and operator update, timed table block creation and blocked-table seating rejection, hold release, hold retry, confirm retry, wrong-token rejection, view, protected operator reservation detail edit, protected operator table assignment, change, cancel, no-show, operator list, one-table concurrency, and direct private schema isolation. The Playwright suite covers desktop, iPad sized, and phone sized booking and operator flows, plus automated accessibility smoke checks.
+
+`npm run launch:preflight` is read-only. It checks the live health contract, reset lock, backend and SMS database readiness, request diagnostics, public route delivery, and anonymous operator denial. Add `--launch-ready` only when evaluating a real cutover. That stricter mode intentionally fails while the service still reports synthetic demo mode, no real manager credential, or SMS disabled.
 
 Manager-gated cancellation, no-show, table-block, and pacing mutations now use two layers: the iPad session must pass the separate manager credential and distinct approver check, then each sensitive request obtains a 60-second Supabase-backed grant bound to the exact operation, actor, approver, and canonical request payload. The grant is consumed atomically once by the protected mutation endpoint. A replay, changed payload, wrong operation, expired grant, or failed grant lookup is rejected. Keep the grant flag enabled for production and install a real `DEMO_MANAGER_TOKEN` only after the restaurant chooses its manager credential and roster IDs.
 

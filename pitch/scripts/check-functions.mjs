@@ -2,7 +2,7 @@ import { readdir } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { spawn } from 'node:child_process';
 
-const root = join(process.cwd(), 'functions');
+const roots = [join(process.cwd(), 'functions'), join(process.cwd(), 'scripts')];
 
 async function collect(directory) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -28,7 +28,7 @@ function check(path) {
   });
 }
 
-const files = await collect(root);
+const files = (await Promise.all(roots.map(collect))).flat().sort();
 if (!files.length) throw new Error('No Cloudflare Pages Functions found');
 for (const file of files) await check(file);
-console.log(`Checked ${files.length} Cloudflare Pages Functions for syntax.`);
+console.log(`Checked ${files.length} Cloudflare edge Functions and supporting scripts for syntax.`);
