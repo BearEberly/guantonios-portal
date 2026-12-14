@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit --moduleResolution bundler",
     "check:functions": "node scripts/check-functions.mjs",
     "check:rulebook": "node scripts/rulebook-check.mjs",
+    "check:staff-roster": "node scripts/staff-roster-check.mjs",
     "launch:preflight": "node scripts/launch-preflight.mjs",
     "audit:runtime": "npm audit --omit=dev --audit-level=moderate",
     "test:e2e": "playwright test",

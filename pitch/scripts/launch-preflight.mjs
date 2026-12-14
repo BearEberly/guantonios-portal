@@ -1,4 +1,5 @@
 import { loadRulebook, validateRulebook } from './rulebook-check.mjs';
+import { loadStaffRoster, validateStaffRoster } from './staff-roster-check.mjs';
 
 const DEFAULT_ORIGIN = 'https://res.beareberly.com';
 const PUBLIC_ROUTES = ['/', '/reservations/', '/manage/', '/operator/', '/sms/', '/sms/privacy/', '/sms/terms/'];
@@ -57,6 +58,17 @@ try {
         checks.push(check('manager-approved rulebook supplied', rulebook.ok, rulebook.ok ? `${rulebook.summary.pass} checks passed` : `${rulebook.summary.fail} failures, ${rulebook.summary.warn} warnings`));
       } catch (error) {
         checks.push(check('manager-approved rulebook supplied', false, error?.message || 'could not read rulebook'));
+      }
+    }
+    const rosterPath = args.get('staff-roster');
+    if (!rosterPath) {
+      checks.push(check('private staff roster supplied', false, 'pass --staff-roster with the private roster'));
+    } else {
+      try {
+        const roster = validateStaffRoster(loadStaffRoster(String(rosterPath)), { strict: true });
+        checks.push(check('private staff roster supplied', roster.ok, roster.ok ? `${roster.summary.pass} checks passed` : `${roster.summary.fail} failures, ${roster.summary.warn} warnings`));
+      } catch (error) {
+        checks.push(check('private staff roster supplied', false, error?.message || 'could not read staff roster'));
       }
     }
   }
